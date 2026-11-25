@@ -251,6 +251,15 @@ const FIREFOX_ROOT_IDS: Record<number, string> = {
 // kept, because plenty of documentation and single-page apps route on it.
 const TRACKING_PARAMS = /^(utm_|fbclid$|gclid$|dclid$|msclkid$|mc_eid$|igshid$|ref_src$|ref_url$)/i;
 
+/**
+ * What macOS says when it will not let this process read another app's files.
+ * The row already names the browser, so the message only has to say why and what
+ * to do about it.
+ */
+const BLOCKED_BY_MACOS =
+  "macOS is blocking access to this browser's bookmarks. Grant Full Disk Access to your terminal " +
+  "in System Settings > Privacy & Security > Full Disk Access, then re-run.";
+
 export function canonicalBookmarkUrl(raw: string): string {
   let url: URL;
   try {
@@ -310,6 +319,20 @@ function firefoxBaseDir(): string | null {
   return join(homedir(), ".mozilla", "firefox");
 }
 
+/**
+ * The profile folders Chromium browsers actually use.
+ *
+ * Reading a directory that belongs to another app is blocked by macOS, but
+ * `stat`ing a known name inside it is not. Without this, a browser whose folder
+ * cannot be listed vanishes from the list without a word — which is exactly what
+ * happened to Brave, and is worse than an error because there is nothing to read.
+ */
+function probeChromiumProfiles(root: string): string[] {
+  const names = ["Default"];
+  for (let index = 1; index <= 50; index += 1) names.push(`Profile ${index}`);
+  return names.filter((name) => existsSync(join(root, name)));
+}
+
 function safeReaddir(path: string): string[] {
   try {
     return readdirSync(path, { withFileTypes: true })
@@ -362,7 +385,8 @@ export function discoverBrowserSources(): BrowserSource[] {
   for (const [provider, relative] of Object.entries(roots)) {
     const root = join(base as string, relative);
     if (!existsSync(root)) continue;
-    for (const profile of safeReaddir(root)) {
+    const listed = safeReaddir(root);
+    for (const profile of listed.length > 0 ? listed : probeChromiumProfiles(root)) {
       const file = join(root, profile, "Bookmarks");
       if (existsSync(file)) sources.push({ provider, kind: "chromium", profile, path: file });
     }
@@ -412,9 +436,11 @@ export function readChromiumBookmarks(file: string): BrowserBookmark[] {
   try {
     parsed = JSON.parse(readFileSync(file, "utf8"));
   } catch (error) {
-    throw new Error(
-      `Unable to read ${file}: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    const detail = error instanceof Error ? error.message : String(error);
+    if (/operation not permitted|not permitted|permission denied/i.test(detail)) {
+      throw new Error(BLOCKED_BY_MACOS);
+    }
+    throw new Error(`Unable to read ${file}: ${detail}`);
   }
   if (!isRecord(parsed)) throw new Error("Bookmarks file is not an object");
   const roots = isRecord(parsed.roots) ? parsed.roots : {};
@@ -606,10 +632,7 @@ export function readSafariBookmarks(file: string): BrowserBookmark[] {
   if (converted.status !== 0) {
     const detail = (converted.stderr || "").trim();
     if (/operation not permitted|not permitted|permission/i.test(detail)) {
-      throw new Error(
-        "macOS blocked reading Safari's bookmarks. Grant Full Disk Access to your terminal in " +
-          "System Settings > Privacy & Security > Full Disk Access, then re-run.",
-      );
+      throw new Error(BLOCKED_BY_MACOS);
     }
     throw new Error(`plutil failed${detail ? `: ${detail}` : ""}`);
   }

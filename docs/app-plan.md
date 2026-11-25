@@ -31,6 +31,23 @@ invoke it with `open -a` from inside Ghostty, and see whether it works. If it do
 whole permission problem is a packaging change. If it does not, we learn that before
 touching the architecture.
 
+### Result: proven, on macOS 27.2.1
+
+A throwaway ad-hoc-signed bundle (`com.bookmarkatlas.helper`) probing three files, run
+two ways in the same second:
+
+| Launched as | our database | Brave bookmarks | Brave cookies |
+| --- | --- | --- | --- |
+| its own app, granted Full Disk Access | readable | **readable** (115 KB) | **readable** (2 MB, SQLite) |
+| the same binary from inside the terminal | readable | blocked | blocked |
+
+Same binary, same user, same moment. The only difference is who is responsible for the
+process, which settles it: the helper route works, and macOS 27's protection against
+other apps' data is exactly what Full Disk Access lifts.
+
+Note the control column too. Our own database is never protected — so the permission is
+needed for one job only, and the rest of the app never asks for it.
+
 ## 2. What the competition looks like
 
 The field splits into two camps, and neither occupies ours.
@@ -107,8 +124,8 @@ that touches browser files should be a signed background process, not the termin
 
 | Phase | Work | Ships as |
 | --- | --- | --- |
-| 0 | The spike: prove a signed helper can read browser files without Ghostty's permission | a throwaway app, a written answer |
-| 1 | Move browser reading into the helper; the palette and CLI stop touching browser files | 0.3.x bug fix that removes the Full Disk Access requirement |
+| 0 | The spike: prove a signed helper can read browser files without Ghostty's permission | **done — proven** (see above) |
+| 1 | Discovery stops going blind, and reading a blocked file asks the helper to copy it | 0.3.x bug fix that removes the Full Disk Access requirement |
 | 2 | LaunchAgent: hourly sync and enrichment in the background; `ctrl+r` only nudges it | 0.4 |
 | 3 | Collapse the duplicated query rules: the palette calls the CLI for reads too, or a shared module the symlink problem cannot break | 0.4 |
 | 4 | Optional: SwiftUI menu-bar app, Settings, onboarding | the paid product |
