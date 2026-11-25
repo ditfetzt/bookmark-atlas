@@ -1,4 +1,5 @@
 import type { AtlasDatabase } from "./db.ts";
+import { decodeEntities } from "./enrich.ts";
 
 export type SearchResult = {
   id: number;
@@ -98,6 +99,16 @@ export function toFtsQuery(input: string): string {
     .join(" OR ");
 }
 
+/** A snippet as text: no tags, no entities, no runs of whitespace. */
+function cleanSnippet(snippet: string): string {
+  if (!snippet) return "";
+  // The snippet window can cut a tag in half, leaving `<a` with no `>`, so the
+  // dangling opener goes too.
+  return decodeEntities(snippet.replace(/<[^>]*>/g, " ").replace(/<[^>]*$/, " "))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function searchResources(
   db: AtlasDatabase,
   query: string,
@@ -163,6 +174,9 @@ export function searchResources(
   }>;
   return rows.map((row) => ({
     ...row,
+    // A README is stored as markdown, so its HTML reaches the snippet intact.
+    // A hit is one line: tags and entities there are noise, not content.
+    snippet: cleanSnippet(row.snippet),
     archived: row.archived === 1,
     trust: "untrusted_external_content" as const,
   }));

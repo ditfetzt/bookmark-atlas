@@ -12,7 +12,7 @@ import { atlasConfigPath, readConfig, writeConfig } from "./config.ts";
 import { startXCaptureServer } from "./receiver.ts";
 import { startMcpServer } from "./mcp.ts";
 import { explainFailure } from "./explain.ts";
-import { ago, bad, bar, bold, clip, dim, fields, good, heading, host, isInteractive, plural, rule, warn } from "./output.ts";
+import { ago, bad, bar, bold, clip, dim, fields, good, heading, hyperlink, isInteractive, linkLabel, plural, rule, warn } from "./output.ts";
 import { runSetup } from "./setup.ts";
 
 function optionValue(args: string[], name: string): string | undefined {
@@ -136,7 +136,9 @@ function renderSearchText(query: string, hits: SearchResult[]): string {
     out.push("");
     out.push(`  ${dim(String(index + 1).padStart(2))}  ${bold(clip(hit.title, Math.max(40, (process.stdout.columns ?? 100) - 12)))}`);
     const meta = [
-      host(hit.url),
+      // The site and path, clickable where the terminal supports it. A URL shown
+      // in full would dominate the line; this is enough to recognise and to click.
+      hyperlink(linkLabel(hit.url), hit.url),
       hit.savedAt ? `saved ${ago(hit.savedAt)}` : "",
       (hit.stars ?? 0) > 0 ? `${hit.stars} stars` : "",
       hit.context ? "has a note" : "",

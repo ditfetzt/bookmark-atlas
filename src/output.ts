@@ -16,6 +16,22 @@ const FORCED = process.env.FORCE_COLOR !== undefined && process.env.FORCE_COLOR 
 /** True when a person is watching. Commands use it to choose prose over JSON. */
 export const isInteractive = FORCED || (Boolean(process.stdout.isTTY) && process.env.TERM !== "dumb");
 
+/**
+ * Clickable links (OSC 8). Most modern terminals render these without showing
+ * the URL; one that does not renders the label alone, which is still useful.
+ * Piped output never carries the escape, for the same reason as colour.
+ */
+const HYPERLINKS = (() => {
+  const forced = process.env.FORCE_HYPERLINK;
+  if (forced === "1") return true;
+  if (forced === "0" || NO_COLOR || !isInteractive) return false;
+  const program = (process.env.TERM_PROGRAM ?? "").toLowerCase();
+  if (["iterm.app", "ghostty", "wezterm", "vscode", "warpterminal", "kitty"].includes(program)) {
+    return true;
+  }
+  return /kitty|wezterm|ghostty/i.test(process.env.TERM ?? "");
+})();
+
 const coloured = isInteractive && !NO_COLOR;
 const paint = (code: string | null, text: string): string =>
   coloured && code !== null ? `\u001b[${code}m${text}\u001b[0m` : text;
@@ -97,11 +113,13 @@ export function visibleLength(text: string): number {
   return text.replace(/\u001b\[[0-9;]*m/g, "").length;
 }
 
-/** The site a URL belongs to, without the noise. */
-export function host(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
+/** Make `text` open `url` when the terminal can, and read as plain text when it cannot. */
+export function hyperlink(text: string, url: string): string {
+  if (!HYPERLINKS) return text;
+  return `\u001b]8;;${url}\u001b\\${text}\u001b]8;;\u001b\\`;
+}
+
+/** A URL worth showing: no scheme, no trailing slash, cut to fit. */
+export function linkLabel(url: string, limit = 52): string {
+  return clip(url.replace(/^[a-z]+:\/\//i, "").replace(/\/$/, ""), limit);
 }

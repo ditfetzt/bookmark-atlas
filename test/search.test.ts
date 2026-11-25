@@ -25,6 +25,26 @@ test("finds indexed repository metadata without network or LLM", () => {
   db.close();
 });
 
+test("a snippet carries the text, not the markup around it", () => {
+  // A README is stored as markdown, so its HTML survives into the FTS index and
+  // out through snippet(). A hit is one line, and tags there are noise.
+  const db = openDatabase(":memory:");
+  seed(db);
+  db.exec(`
+    UPDATE resources_fts
+    SET content = '<p>A local first tool</p> <a href="https://example.com">Website</a>&nbsp;ok'
+    WHERE resource_id = 1
+  `);
+  const [first] = searchResources(db, "local", 5);
+  assert.ok(first);
+  assert.match(first.snippet, /local/);
+  assert.ok(!/<[^>]*>/.test(first.snippet), "no tags in a one-line hit");
+  assert.ok(!/&nbsp;/.test(first.snippet), "entities are decoded");
+  // The snippet window can end mid-tag, so a dangling opener counts as markup too.
+  assert.ok(!/<[a-z!/]/i.test(first.snippet), "no half tag at the end");
+  db.close();
+});
+
 test("a resource with no active save leaves search", () => {
   const db = openDatabase(":memory:");
   seed(db);
