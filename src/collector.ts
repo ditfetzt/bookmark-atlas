@@ -42,7 +42,11 @@ function run(executable: string, args: string[]): void {
   if (result.error) throw new Error(`Unable to run ${executable}: ${result.error.message}`);
   if (result.status !== 0) {
     const detail = summariseToolError(result.stderr || result.stdout || "");
-    throw new Error(`${executable} ${args.join(" ")} failed${detail ? `: ${detail}` : ""}`);
+    // The reason leads and the tool name follows. The arguments are what a reader
+    // least needs, and what a single-row notice cuts off first.
+    throw new Error(
+      detail ? `${executable}: ${detail}` : `${executable} ${args.join(" ")} failed to run`,
+    );
   }
 }
 
