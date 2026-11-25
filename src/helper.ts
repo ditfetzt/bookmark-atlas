@@ -1,0 +1,69 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { atlasDataDir } from "./db.ts";
+
+/**
+ * Talking to the helper app.
+ *
+ * macOS asks the *responsible* app for permission to read another app's files.
+ * A program run from a terminal is not responsible for itself, so it inherits
+ * the terminal's permissions; a separately signed bundle is, and holds Full Disk
+ * Access on its own. See native/helper.c and docs/app-plan.md.
+ *
+ * `open` gives no exit status, and `open -W` cannot always find the process it
+ * is meant to wait for, so the helper writes its result to a file and that file
+ * is polled for.
+ */
+
+export type HelperResult =
+  | { ok: true; bytes: number; entries: string[] }
+  | { ok: false; message: string };
+
+export function helperAppPath(): string {
+  return process.env.BOOKMARK_ATLAS_HELPER ?? join(homedir(), "Applications", "BookmarkAtlasHelper.app");
+}
+
+/** A blocking pause, without spawning anything to get one. */
+function sleep(milliseconds: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
+
+export function helperRun(command: "copy" | "list", args: string[]): HelperResult {
+  const app = helperAppPath();
+  if (!existsSync(app)) return { ok: false, message: "helper not installed" };
+
+  const report = join(atlasDataDir(), "helper", "report.txt");
+  try {
+    mkdirSync(dirname(report), { recursive: true });
+    rmSync(report, { force: true });
+    spawnSync("open", ["-W", "-n", "-a", app, "--args", report, command, ...args], {
+      encoding: "utf8",
+      timeout: 30_000,
+      windowsHide: true,
+    });
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      if (existsSync(report)) {
+        const text = readFileSync(report, "utf8");
+        if (!text.includes("status ok")) {
+          const message = /^message (.+)$/m.exec(text)?.[1] ?? "the helper failed";
+          return { ok: false, message };
+        }
+        const bytes = Number(/^bytes (\d+)$/m.exec(text)?.[1] ?? "0");
+        const entries = [...text.matchAll(/^entry (.+)$/gm)].map((match) => match[1] ?? "");
+        return { ok: true, bytes, entries };
+      }
+      sleep(50);
+    }
+    return { ok: false, message: "the helper did not answer" };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Copy one file through the helper. Returns false when it could not be read. */
+export function helperCopy(source: string, destination: string): boolean {
+  return helperRun("copy", [source, destination]).ok;
+}

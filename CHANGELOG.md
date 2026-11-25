@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **X sync failed whenever the terminal did not hold Full Disk Access.** TweetXVault signs in by reading the browser's own cookie store, and macOS refuses that for a program run from a terminal — so the sync could not start, and the message blamed the browser for not being logged in. Bookmark Atlas now retries once against a copy the helper was allowed to make, and X updates with no permission granted to the terminal at all.
 - **A failed refresh in the palette said only "X failed"**, leaving the next question — why? — to be answered by running the command by hand. The notice now carries the first line the CLI wrote to stderr, which is the actual reason.
 - **A failed `collect x` printed a whole Python traceback.** TweetXVault is a Python program, so its failures arrive as a boxed stack of frames wrapped across dozens of lines, and that text became the error message. The last exception line is now extracted and shown on its own; an ordinary one-line error still reads exactly as the tool wrote it.
 

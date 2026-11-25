@@ -1,9 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { discoverBrowserSources } from "./browsers.ts";
 import type { AtlasDatabase } from "./db.ts";
+import { helperCopy } from "./helper.ts";
 import { importXJsonFile, type XImportResult } from "./x.ts";
+
+/** The browsers TweetXVault knows how to take cookies from. `ego` is ours only. */
+const TWEETXVAULT_BROWSERS = new Set(["chrome", "chromium", "brave", "edge", "vivaldi", "arc", "opera"]);
 
 export type CollectXOptions = {
   account?: string;
@@ -31,6 +37,47 @@ export function summariseToolError(output: string): string {
   if (!last || last.index === undefined) return output.trim();
   const start = last.index + last[0].length;
   return `${last[1] ?? "Error"}: ${flat.slice(start, start + 240).trim()}`;
+}
+
+/** Does this cookie store hold an X login? Read from our own copy, not the browser's. */
+function hasXCookies(file: string): boolean {
+  try {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      const row = db
+        .prepare("SELECT COUNT(*) AS n FROM cookies WHERE host_key LIKE '%x.com'")
+        .get() as { n: number };
+      return row.n > 0;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A readable copy of the browser profile that holds the X login.
+ *
+ * TweetXVault reads the cookie store itself, and when macOS blocks that it
+ * cannot sign in at all. The helper can copy the two files Chromium needs — the
+ * cookie store and its Local State — into a directory of ours, where nothing
+ * guards them, and TweetXVault is pointed at the copy.
+ */
+function stageXProfile(directory: string): { browser: string; profilePath: string } | null {
+  for (const source of discoverBrowserSources()) {
+    if (source.kind !== "chromium") continue;
+    if (!TWEETXVAULT_BROWSERS.has(source.provider)) continue;
+    const profileDir = dirname(source.path);
+    const stagedRoot = join(directory, "profile", source.provider);
+    const staged = join(stagedRoot, source.profile);
+    mkdirSync(staged, { recursive: true });
+    if (!helperCopy(join(dirname(profileDir), "Local State"), join(stagedRoot, "Local State"))) continue;
+    if (!helperCopy(join(profileDir, "Cookies"), join(staged, "Cookies"))) continue;
+    if (!hasXCookies(join(staged, "Cookies"))) continue;
+    return { browser: source.provider, profilePath: staged };
+  }
+  return null;
 }
 
 function run(executable: string, args: string[]): void {
@@ -73,7 +120,18 @@ export function collectXBookmarks(db: AtlasDatabase, options: CollectXOptions = 
     // --fast keeps every text source (posts, articles, link unfurls) but skips
     // the multi-gigabyte media download. The full pass stays the default.
     if (options.fast) syncArgs.push("--skip-media");
-    run(executable, syncArgs);
+    try {
+      run(executable, syncArgs);
+    } catch (error) {
+      // TweetXVault signs in by reading the browser's cookie store, and macOS
+      // refuses that when the terminal does not hold Full Disk Access. Retry
+      // once against a copy the helper was allowed to make.
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/cookie|Unable to read database|Operation not permitted/i.test(message)) throw error;
+      const staged = stageXProfile(directory);
+      if (!staged) throw error;
+      run(executable, [...syncArgs, "--browser", staged.browser, "--profile-path", staged.profilePath]);
+    }
     run(executable, ["export", "json", "--collection", "bookmarks", "--out", exportPath]);
     const result = importXJsonFile(db, exportPath, {
       account: resolveXAccount(db, options.account),
