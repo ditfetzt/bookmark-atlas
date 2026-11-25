@@ -61,7 +61,8 @@
     "mcp": "node src/cli.ts mcp",
     "test": "node --test --test-concurrency=1",
     "typecheck": "tsc --noEmit",
-    "prepublishOnly": "npm run build && npm run typecheck && npm test"
+    "prepublishOnly": "npm run build && npm run typecheck && npm test",
+    "build:helper": "bash scripts/build-helper.sh"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

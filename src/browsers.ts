@@ -1,9 +1,19 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { refreshResourceFts, type AtlasDatabase } from "./db.ts";
+import { atlasDataDir, refreshResourceFts, type AtlasDatabase } from "./db.ts";
 import { readConfig } from "./config.ts";
 
 export type BrowserKind = "chromium" | "safari" | "firefox";
@@ -257,8 +267,78 @@ const TRACKING_PARAMS = /^(utm_|fbclid$|gclid$|dclid$|msclkid$|mc_eid$|igshid$|r
  * to do about it.
  */
 const BLOCKED_BY_MACOS =
-  "macOS is blocking access to this browser's bookmarks. Grant Full Disk Access to your terminal " +
-  "in System Settings > Privacy & Security > Full Disk Access, then re-run.";
+  "macOS is blocking access to this browser's bookmarks. Grant Full Disk Access to Bookmark Atlas " +
+  "Helper in System Settings > Privacy & Security, or to your terminal if the helper is not installed.";
+
+/**
+ * Where the helper lives. It exists for one reason: macOS asks the *responsible*
+ * app for permission, and a separate signed bundle is responsible for itself,
+ * where a program run from a terminal inherits the terminal's permissions.
+ * See native/helper.c.
+ */
+function helperAppPath(): string {
+  return process.env.BOOKMARK_ATLAS_HELPER ?? join(homedir(), "Applications", "BookmarkAtlasHelper.app");
+}
+
+/**
+ * Ask the helper to copy a file this process is not allowed to open.
+ *
+ * The helper reports through a file because `open` gives no exit status, and
+ * `open -W` cannot always find the process it is meant to wait for, so the
+ * report is polled for rather than assumed. Returns null for every failure: the
+ * caller already knows how to explain being blocked.
+ */
+function copyViaHelper(file: string): string | null {
+  const app = helperAppPath();
+  if (!existsSync(app)) return null;
+  // A fixed slot that is overwritten, not a temp directory per call: a sync runs
+  // every hour, and a leaked copy of every blocked browser adds up.
+  const scratch = join(atlasDataDir(), "helper-copy");
+  const destination = join(scratch, "bookmarks.json");
+  const report = join(scratch, "report.txt");
+  try {
+    mkdirSync(scratch, { recursive: true });
+    rmSync(destination, { force: true });
+    rmSync(report, { force: true });
+    spawnSync("open", ["-W", "-n", "-a", app, "--args", report, "copy", file, destination], {
+      encoding: "utf8",
+      timeout: 30_000,
+      windowsHide: true,
+    });
+    // `open -W` cannot always find the process it is meant to wait for, so the
+    // report is polled for rather than trusted to exist when the call returns.
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      if (existsSync(report)) {
+        const text = readFileSync(report, "utf8");
+        return text.includes("status ok") && existsSync(destination) ? destination : null;
+      }
+      sleep(50);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** A blocking pause, without spawning anything to get one. */
+function sleep(milliseconds: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
+
+/** A path this process can read: the file itself, a helper's copy, or nothing. */
+function readableCopy(file: string): string {
+  try {
+    // A real open, not access(2): TCC is enforced at open time, and access() can
+    // answer yes for a file that cannot actually be read.
+    closeSync(openSync(file, "r"));
+    return file;
+  } catch {
+    const copy = copyViaHelper(file);
+    if (copy) return copy;
+    throw new Error(BLOCKED_BY_MACOS);
+  }
+}
 
 export function canonicalBookmarkUrl(raw: string): string {
   let url: URL;
@@ -747,7 +827,9 @@ export function readFirefoxBookmarks(file: string): BrowserBookmark[] {
 export function readBrowserSource(source: BrowserSource): BrowserBookmark[] {
   switch (source.kind) {
     case "chromium":
-      return readChromiumBookmarks(source.path);
+      // One JSON file, so a blocked read is answered by a helper copy. Safari's
+      // plist and Firefox's profile are handled by their own readers.
+      return readChromiumBookmarks(readableCopy(source.path));
     case "safari":
       return readSafariBookmarks(source.path);
     case "firefox":

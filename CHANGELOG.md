@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Browser bookmarks can be read without giving your terminal Full Disk Access.** macOS grants that permission per *responsible app*, and a program run from a terminal inherits the terminal's. So the browser files are read on Bookmark Atlas's behalf by a small separately signed helper (`npm run build:helper`), which is responsible for itself. Until the helper exists and is allowed, the message says which app to grant — and a browser that cannot be read stays in the list with that message instead of silently vanishing.
 - **The palette speaks plainly.** Every string a person reads was rewritten for someone who does not know how the software is built. A row now starts with what kind of thing it is — `▸ 1  GitHub  ml-explore  mlx — …` — instead of a bare date; the detail pane spells out `Browser bookmark · saved 18 June 2024 · from Brave` where it used to print `2024-06-18 · web_page · 0 photos · 0 videos`; the header reads `10 of 279`; and the filter chips, sort names, notices, pickers, help screen and insert confirmation all say what they mean. The unexplained `📷2 🎬1` badges left the list for words in the detail pane, and the two marks that remain are explained under `?`.
 - The bottom bar shows three hints instead of six. `?` holds the rest.
 
