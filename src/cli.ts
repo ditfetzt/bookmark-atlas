@@ -12,6 +12,7 @@ import { atlasConfigPath, readConfig, writeConfig } from "./config.ts";
 import { startXCaptureServer } from "./receiver.ts";
 import { startMcpServer } from "./mcp.ts";
 import { explainFailure } from "./explain.ts";
+import { runSetup } from "./setup.ts";
 
 function optionValue(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -45,10 +46,88 @@ function positional(args: string[]): string[] {
   return result;
 }
 
+function humanDate(iso: string | null): string {
+  if (!iso) return "never";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "never";
+  return date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+}
+
+const STATUS_TYPE_LABELS: Record<string, [string, string]> = {
+  github_repository: ["GitHub repository", "GitHub repositories"],
+  x_post: ["X post", "X posts"],
+  web_page: ["browser bookmark", "browser bookmarks"],
+};
+
+/** `status` as a person reads it. `--json` is for whatever script wants the numbers. */
+function renderStatusText(data: {
+  database: string;
+  counts: { webPagesPending: number };
+  byType: Array<{ type: string; count: number }>;
+  fetchState: Array<{ kind: string; status: string; count: number }>;
+  sync: Array<{
+    provider: string;
+    account: string;
+    lastSuccessAt: string | null;
+    lastSavedAt: string | null;
+  }>;
+}): string {
+  const lines = [`Bookmark Atlas — ${data.database}`, ""];
+
+  if (data.byType.length === 0) {
+    lines.push("  Nothing saved yet. Run  bookmark-atlas setup  to bring your bookmarks in.");
+  }
+  for (const row of data.byType) {
+    const [one, many] = STATUS_TYPE_LABELS[row.type] ?? [row.type, `${row.type}s`];
+    lines.push(`  ${row.count} ${row.count === 1 ? one : many}`);
+  }
+
+  const of = (statuses: string[]): number =>
+    data.fetchState
+      .filter((row) => statuses.includes(row.status))
+      .reduce((total, row) => total + row.count, 0);
+  lines.push("");
+  lines.push(
+    `  Read ${of(["available", "archived", "unchanged"])} texts` +
+      `  ·  ${of(["failed"])} couldn't be read` +
+      `  ·  ${of(["empty"])} had nothing to read` +
+      `  ·  ${data.counts.webPagesPending} still waiting`,
+  );
+
+  // A browser writes no sync checkpoint, so the save rows are the only honest
+  // answer to "when was this last brought in" for half the sources.
+  const latest = new Map<string, string | null>();
+  for (const row of data.sync) {
+    const when = row.lastSuccessAt ?? row.lastSavedAt;
+    const current = latest.get(row.provider);
+    if (when && (!current || when > current)) latest.set(row.provider, when);
+  }
+  if (latest.size > 0) {
+    lines.push("");
+    lines.push("  Last updated");
+    const width = Math.max(...[...latest.keys()].map((provider) => provider.length));
+    for (const [provider, when] of latest) {
+      lines.push(`    ${provider.padEnd(width)}  ${humanDate(when)}`);
+    }
+  }
+
+  return lines.join("\n");
+}
+
 function printHelp(): void {
-  console.log(`Bookmark Atlas — read your starred bookmarks and their content
+  console.log(`Bookmark Atlas — everything you saved, in one searchable place
+
+First time?
+  bookmark-atlas setup
+      Finds your browsers, brings in your GitHub stars, X bookmarks and browser
+      bookmarks, reads the pages and fetches the pictures. One line per step.
+
+Where am I?
+  bookmark-atlas status            what is saved, and when it was last updated
+  bookmark-atlas search <words>    find something
 
 Usage:
+  bookmark-atlas setup [--limit N]
   bookmark-atlas sync github [--limit N] [--account NAME]
   bookmark-atlas sync browsers [--browser NAME] [--profile NAME] [--limit N]
   bookmark-atlas browsers
@@ -64,7 +143,7 @@ Usage:
   bookmark-atlas related <resource-id> [--limit N]
   bookmark-atlas get <resource-id> [--content]
   bookmark-atlas note <resource-id> <text...> [--clear]
-  bookmark-atlas status
+  bookmark-atlas status [--json]
   bookmark-atlas prune [--dry-run]
   bookmark-atlas mcp
 
@@ -363,6 +442,29 @@ async function main(): Promise<void> {
       return;
     }
 
+    if (command === "setup") {
+      const rawLimit = optionValue(args, "--limit");
+      const limit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
+      if (rawLimit && (!Number.isFinite(limit) || (limit ?? 0) < 1)) {
+        throw new Error("--limit must be a positive integer");
+      }
+      const steps = await runSetup(db, limit ? { limit } : {});
+      const width = Math.max(...steps.map((step) => step.label.length));
+      const failed = steps.filter((step) => !step.ok).length;
+      const out = ["Bookmark Atlas setup", ""];
+      for (const step of steps) {
+        out.push(`  ${step.ok ? "✓" : "!"} ${step.label.padEnd(width)}  ${step.detail}`);
+      }
+      out.push("");
+      out.push(
+        failed === 0
+          ? "  Done. Run  bookmark-atlas status  to see what is saved."
+          : `  ${failed} step${failed === 1 ? "" : "s"} could not finish. Run  bookmark-atlas status  to see what did.`,
+      );
+      console.log(out.join("\n"));
+      return;
+    }
+
     if (command === "status") {
       const counts = db.prepare(`
         SELECT
@@ -377,33 +479,57 @@ async function main(): Promise<void> {
              LEFT JOIN resource_fetch_state f
                ON f.resource_id = r.id AND f.kind = 'web_page'
             WHERE r.resource_type = 'web_page' AND f.resource_id IS NULL) AS webPagesPending
-      `).get();
+      `).get() as {
+        resources: number;
+        activeSaves: number;
+        indexedResources: number;
+        readmeCaptures: number;
+        xPosts: number;
+        chunks: number;
+        webPagesPending: number;
+      };
       const fetchState = db.prepare(`
         SELECT kind, status, COUNT(*) AS count
         FROM resource_fetch_state
         GROUP BY kind, status
         ORDER BY kind, status
-      `).all();
+      `).all() as Array<{ kind: string; status: string; count: number }>;
       const sync = db.prepare(`
         SELECT i.provider, i.account, c.high_watermark AS highWatermark,
                c.last_success_at AS lastSuccessAt, c.last_reconciled_at AS lastReconciledAt,
-               c.last_error AS lastError
+               c.last_error AS lastError,
+               (SELECT MAX(s.updated_at) FROM saves s WHERE s.integration_id = i.id) AS lastSavedAt
         FROM integrations i
         LEFT JOIN sync_checkpoints c ON c.integration_id = i.id
         ORDER BY i.provider, i.account
-      `).all();
-      console.log(
-        JSON.stringify(
-          {
-            database: databasePath(),
-            counts,
-            fetchState,
-            sync,
-          },
-          null,
-          2,
-        ),
-      );
+      `).all() as Array<{
+        provider: string;
+        account: string;
+        highWatermark: string | null;
+        lastSuccessAt: string | null;
+        lastReconciledAt: string | null;
+        lastError: string | null;
+        lastSavedAt: string | null;
+      }>;
+      const byType = db.prepare(`
+        SELECT r.resource_type AS type, COUNT(*) AS count
+        FROM resources r
+        JOIN saves s ON s.resource_id = r.id AND s.unsaved_at IS NULL
+        GROUP BY r.resource_type
+        ORDER BY count DESC
+      `).all() as Array<{ type: string; count: number }>;
+
+      if (args.includes("--json")) {
+        console.log(
+          JSON.stringify(
+            { database: databasePath(), counts, byType, fetchState, sync },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+      console.log(renderStatusText({ database: databasePath(), counts, byType, fetchState, sync }));
       return;
     }
 

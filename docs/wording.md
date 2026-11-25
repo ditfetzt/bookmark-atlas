@@ -46,16 +46,18 @@ the whole explanation under **Last problem** in `?`.
 | No internet | `Nothing could be fetched` / “nothing was lost — try again when you're online” |
 | macOS blocking a browser | `macOS is blocking access to a browser's bookmarks` / “allow Bookmark Atlas Helper in Full Disk Access” |
 
+**The CLI says the same things.** `--help` opens with the two commands a beginner
+needs. `bookmark-atlas setup` runs the four that make a first run work, one line per
+step, and a step that fails does not stop the rest. `status` reads like a sentence —
+counts by source, how much text was read, and when each source last changed — with the
+old JSON behind `--json` for anything scripted.
+
 ## Left
-
-### CLI
-
-- `--help` gets a first-run section: one command to start, in sentences.
-- `status` prints a readable summary by default; the JSON moves behind `--json`.
-- `bookmark-atlas setup` (new): finds the browsers, imports everything, reads the
-  pages, fetches the pictures, one plain line per step with a count.
 
 ### Optional, for users who want it
 
 The engine stays local and open. Anything that runs on its own — an hourly background
-sync, a menu-bar window — has to be something a user opts into, never a requirement,
+sync, a menu-bar window — has to be something a user opts into, never a requirement.
+
+That is the next piece of work: a helper the user switches on, which syncs on a
+schedule so `ctrl+r` is a nudge rather than the only way to update.

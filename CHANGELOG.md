@@ -8,6 +8,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`bookmark-atlas setup`**, one command for a first run: stars, browser bookmarks, READMEs and page text, in the order that makes the next step possible, with one line per step. A step that fails does not stop the rest — a missing X tool should not cost you your GitHub stars.
+- **`status` reads like a sentence**: what is saved by source, how much text was read and what still needs it, and when each source last changed. The old JSON is behind `--json`.
+- **`--help` opens with the two commands a beginner needs** instead of a list of fifteen.
 - **Known failures are explained in plain words.** A message now says what you'll notice, why in words a person can picture, and what you can do, with the technical text kept last. The palette puts the first line in the notice — leading the row, so the chips cannot truncate it — and the whole explanation under **Last problem** in `?`. A failure the recogniser does not know is passed through untouched, because a guess is worse than the truth.
 - **The palette opens with nothing collected.** It used to refuse and print the path of a database file, which tells a first-time reader nothing. It now opens on an empty list that says `Nothing here yet. Press ctrl+r to bring in your GitHub stars, X bookmarks and browser bookmarks.`, and `ctrl+r` works from there.
 
