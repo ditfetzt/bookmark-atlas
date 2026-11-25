@@ -209,7 +209,7 @@ test("a failed step reports why, and does not stop the rest", async () => {
   // purpose: joined together they push the reason off the one row there is.
   assert.equal(
     list.notice,
-    "⚠ X bookmarks: tweetxvault sync bookmarks failed: ValueError: Vector column 'embedding'",
+    "⚠ tweetxvault sync bookmarks failed: ValueError: Vector column 'embedding' · ? for why",
   );
 });
 
@@ -219,7 +219,7 @@ test("a failed step with nothing on stderr still names the step", async () => {
   );
   const list = palette(9, { cliRunner: run });
   await list.refresh();
-  assert.equal(list.notice, "⚠ X bookmarks failed");
+  assert.equal(list.notice, "⚠ X bookmarks failed · ? for why");
 });
 
 test("a step reporting no change reads as such", async () => {

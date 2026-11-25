@@ -31,29 +31,31 @@ and the insert confirmation (`Added "…" to your message`).
 path. It now says `Nothing here yet. Press ctrl+r to bring in your GitHub stars, X
 bookmarks and browser bookmarks.` — and ctrl+r works from there.
 
-## Left
+**Known failures are explained in plain words.** `src/explain.ts` maps the ones it
+recognises to what you'll notice, why, and what you can do, with the raw text last;
+an unrecognised failure is passed through untouched rather than guessed at. The palette
+shows the first line in the notice, leading the row so the chips cannot truncate it, and
+the whole explanation under **Last problem** in `?`.
 
-### Errors — the headline of 0.3.0
-
-The shape, every time: what you'll notice, why in words a person can picture, what
-you can do, and the raw text one level down (behind `?`).
-
-| Cause | Message |
+| Cause | What it says now |
 | --- | --- |
-| TweetXVault's database is damaged | `X bookmarks couldn't be updated. The X archiver (TweetXVault) has a damaged database, so it stops before handing anything over. Bookmark Atlas can't repair it from here. Nothing is lost — your GitHub, README and browser updates worked.` |
-| TweetXVault not installed | `X bookmarks need a separate tool called TweetXVault, and it isn't installed. Everything else updated.` |
-| No GitHub sign-in | `GitHub needs you to sign in once. Run "gh auth login" in a terminal, then try again.` |
-| No internet | `No internet connection, so nothing was fetched. Nothing was lost — try again when you're online.` |
-| macOS blocking Safari | `macOS is blocking access to Safari's bookmarks. Open System Settings → Privacy & Security → Full Disk Access and switch on the app you run pi in.` |
-| Anything unrecognised | `<Step> didn't work, and Bookmark Atlas doesn't recognise the reason. Press ? to see the details.` |
+| TweetXVault's database is damaged | `X bookmarks couldn't be updated` / “The X archiver has a damaged database…” / “Nothing is lost — your GitHub, README and browser updates worked.” |
+| X login not readable | `X bookmarks couldn't be updated` / “signs in to X by reading the login your browser already has…” / “check Bookmark Atlas Helper in Full Disk Access” |
+| TweetXVault not installed | `X bookmarks need a separate tool` / “install it with uv tool install tweetxvault” |
+| No GitHub sign-in | `GitHub needs you to sign in` / “run gh auth login” |
+| No internet | `Nothing could be fetched` / “nothing was lost — try again when you're online” |
+| macOS blocking a browser | `macOS is blocking access to a browser's bookmarks` / “allow Bookmark Atlas Helper in Full Disk Access” |
 
-Plus: the help screen gains a **Last problem** section holding the full explanation,
-with the technical text under it in dim small print.
+## Left
 
 ### CLI
 
 - `--help` gets a first-run section: one command to start, in sentences.
-- Error messages use the same four-part shape, on one or two lines.
 - `status` prints a readable summary by default; the JSON moves behind `--json`.
 - `bookmark-atlas setup` (new): finds the browsers, imports everything, reads the
   pages, fetches the pictures, one plain line per step with a count.
+
+### Optional, for users who want it
+
+The engine stays local and open. Anything that runs on its own — an hourly background
+sync, a menu-bar window — has to be something a user opts into, never a requirement,

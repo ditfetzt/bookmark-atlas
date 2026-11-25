@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Known failures are explained in plain words.** A message now says what you'll notice, why in words a person can picture, and what you can do, with the technical text kept last. The palette puts the first line in the notice — leading the row, so the chips cannot truncate it — and the whole explanation under **Last problem** in `?`. A failure the recogniser does not know is passed through untouched, because a guess is worse than the truth.
 - **The palette opens with nothing collected.** It used to refuse and print the path of a database file, which tells a first-time reader nothing. It now opens on an empty list that says `Nothing here yet. Press ctrl+r to bring in your GitHub stars, X bookmarks and browser bookmarks.`, and `ctrl+r` works from there.
 
 ### Changed

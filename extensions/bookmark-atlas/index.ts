@@ -568,6 +568,8 @@ export class BookmarkPalette implements Component, Focusable {
 	private refreshing = false;
 	private showHelp = false;
 	private notice: string | null = null;
+	/** The full explanation of the last failure, shown under `?`. */
+	private lastProblem: string | null = null;
 	private readonly details = new Map<number, BookmarkDetail | null>();
 	private readonly images = new Map<number, Image | null>();
 
@@ -868,6 +870,7 @@ export class BookmarkPalette implements Component, Focusable {
 			},
 		];
 		this.refreshing = true;
+		this.lastProblem = null;
 		const parts: string[] = [];
 		const failures: string[] = [];
 		let failed = false;
@@ -878,10 +881,11 @@ export class BookmarkPalette implements Component, Focusable {
 				const result = await this.cliRunner(step.args);
 				if (!result.ok) {
 					failed = true;
-					// The reason, not just the label: "X failed" leaves the next question
-					// (why?) to be answered by running the command by hand.
+					// The CLI explains a failure it recognises in plain words, so the reason
+					// is already a sentence: adding the step label in front only repeats it.
 					const reason = firstLine(result.stderr) || firstLine(result.stdout);
-					failures.push(reason ? `${step.label}: ${reason}` : `${step.label} failed`);
+					failures.push(reason || `${step.label} failed`);
+					this.lastProblem ??= (result.stderr || result.stdout).trim() || null;
 					continue;
 				}
 				const count = countFrom(result.stdout, step.key);
@@ -897,7 +901,9 @@ export class BookmarkPalette implements Component, Focusable {
 			this.selected = Math.min(this.selected, Math.max(0, this.filtered.length - 1));
 			// A failure is what the reader needs; the counts of what did work are
 			// secondary, and joining both only pushes the reason off the row.
-			this.notice = failed ? `⚠ ${failures.join(" · ")}` : `Done — ${parts.join(", ")}`;
+			this.notice = failed
+				? `⚠ ${failures.join(" · ")} · ? for why`
+				: `Done — ${parts.join(", ")}`;
 			this.requestRender?.();
 		}
 	}
@@ -1426,6 +1432,22 @@ export class BookmarkPalette implements Component, Focusable {
 			key("📝", "you wrote a note about it"),
 			key("●", "you picked it, so enter adds it too"),
 			"",
+			...(this.lastProblem === null
+				? []
+				: [
+						theme.fg("accent", "Last problem"),
+						...this.lastProblem
+							.split("\n")
+							.filter((line) => line.trim() !== "")
+							.flatMap((line) =>
+								wrap(line, innerWidth - 2, 8).map((wrapped) =>
+									line.startsWith("— ")
+										? theme.fg("dim", `  ${wrapped}`)
+										: theme.fg("muted", `  ${wrapped}`),
+								),
+							),
+						"",
+					]),
 			key("? / f1", "this page"),
 			key("esc", "close"),
 		];
@@ -1492,17 +1514,23 @@ export class BookmarkPalette implements Component, Focusable {
 		};
 		const toggle = (label: string, on: boolean): string =>
 			on ? theme.bg("selectedBg", theme.fg("accent", ` ${label} `)) : theme.fg("dim", ` ${label} `);
+		const chips =
+			chip("Everything", "all", counts.all) +
+			chip("GitHub", "github", counts.github) +
+			chip("X", "x", counts.x) +
+			chip("Browser", "browsers", counts.browsers) +
+			toggle("Hide archived", this.hideArchived) +
+			toggle("This week", this.recentOnly) +
+			(this.topic ? toggle(`#${this.topic}`, true) : "") +
+			theme.fg("dim", ` ${sortLabel}`);
+		const notice = this.notice ?? "? All keys";
+		// A warning leads the row. It is the one thing on it worth reading, and the
+		// chips degrade far better at the edge than a sentence does.
 		lines.push(
 			row(
-				chip("Everything", "all", counts.all) +
-					chip("GitHub", "github", counts.github) +
-					chip("X", "x", counts.x) +
-					chip("Browser", "browsers", counts.browsers) +
-					toggle("Hide archived", this.hideArchived) +
-					toggle("This week", this.recentOnly) +
-					(this.topic ? toggle(`#${this.topic}`, true) : "") +
-					theme.fg("dim", ` ${sortLabel}  ·  `) +
-					theme.fg("dim", this.notice ?? "? All keys"),
+				this.notice?.startsWith("⚠")
+					? `${theme.fg("warning", notice)}  ·  ${chips}`
+					: `${chips}  ·  ${theme.fg("dim", notice)}`,
 			),
 		);
 		lines.push(theme.fg("border", `├${"─".repeat(width - 2)}┤`));

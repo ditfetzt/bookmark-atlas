@@ -11,6 +11,7 @@ import { BROWSER_PROVIDERS, browserContributions, discoverBrowserSources, distin
 import { atlasConfigPath, readConfig, writeConfig } from "./config.ts";
 import { startXCaptureServer } from "./receiver.ts";
 import { startMcpServer } from "./mcp.ts";
+import { explainFailure } from "./explain.ts";
 
 function optionValue(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -413,6 +414,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
+  // Known failures are explained in plain words; anything unrecognised is
+  // printed exactly as it arrived, because a guess is worse than the truth.
+  console.error(explainFailure(error instanceof Error ? error.message : String(error)));
   process.exitCode = 1;
 });
