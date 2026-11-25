@@ -27,7 +27,8 @@
     "url": "https://github.com/ditfetzt/bookmark-atlas/issues"
   },
   "bin": {
-    "bookmark-atlas": "./dist/cli.js"
+    "bookmark-atlas": "./dist/cli.js",
+    "atlas": "./dist/cli.js"
   },
   "engines": {
     "node": ">=24"

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { atlasDataDir, databasePath, openDatabase, pruneOrphanResources, refreshResourceFts } from "./db.ts";
 import { syncGitHubStars } from "./github.ts";
-import { getResource, searchResources } from "./search.ts";
+import { getResource, searchResources, type SearchResult } from "./search.ts";
 import { recall, relatedResources } from "./recall.ts";
 import { collectStage } from "./stage.ts";
 import { enrichGitHubReadmes, enrichWebPages } from "./enrich.ts";
@@ -12,6 +12,7 @@ import { atlasConfigPath, readConfig, writeConfig } from "./config.ts";
 import { startXCaptureServer } from "./receiver.ts";
 import { startMcpServer } from "./mcp.ts";
 import { explainFailure } from "./explain.ts";
+import { ago, bad, bar, bold, clip, dim, fields, good, heading, host, isInteractive, plural, rule, warn } from "./output.ts";
 import { runSetup } from "./setup.ts";
 
 function optionValue(args: string[], name: string): string | undefined {
@@ -46,13 +47,6 @@ function positional(args: string[]): string[] {
   return result;
 }
 
-function humanDate(iso: string | null): string {
-  if (!iso) return "never";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "never";
-  return date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-}
-
 const STATUS_TYPE_LABELS: Record<string, [string, string]> = {
   github_repository: ["GitHub repository", "GitHub repositories"],
   x_post: ["X post", "X posts"],
@@ -72,27 +66,42 @@ function renderStatusText(data: {
     lastSavedAt: string | null;
   }>;
 }): string {
-  const lines = [`Bookmark Atlas — ${data.database}`, ""];
+  const out: string[] = [heading("Bookmark Atlas"), rule(), ""];
 
   if (data.byType.length === 0) {
-    lines.push("  Nothing saved yet. Run  bookmark-atlas setup  to bring your bookmarks in.");
+    out.push("  Nothing saved yet.", "");
+    out.push("  Run  bookmark-atlas setup  to bring your bookmarks in.");
+    return out.join("\n");
   }
-  for (const row of data.byType) {
-    const [one, many] = STATUS_TYPE_LABELS[row.type] ?? [row.type, `${row.type}s`];
-    lines.push(`  ${row.count} ${row.count === 1 ? one : many}`);
-  }
+
+  out.push(
+    `  ${data.byType
+      .map((row) => {
+        const [one, many] = STATUS_TYPE_LABELS[row.type] ?? [row.type, `${row.type}s`];
+        return bold(plural(row.count, one, many));
+      })
+      .join(dim("  ·  "))}`,
+  );
+  out.push("");
 
   const of = (statuses: string[]): number =>
     data.fetchState
       .filter((row) => statuses.includes(row.status))
       .reduce((total, row) => total + row.count, 0);
-  lines.push("");
-  lines.push(
-    `  Read ${of(["available", "archived", "unchanged"])} texts` +
-      `  ·  ${of(["failed"])} couldn't be read` +
-      `  ·  ${of(["empty"])} had nothing to read` +
-      `  ·  ${data.counts.webPagesPending} still waiting`,
-  );
+  const read = of(["available", "archived", "unchanged"]);
+  const failed = of(["failed"]);
+  const nothing = of(["empty"]);
+  const waiting = data.counts.webPagesPending;
+  const total = read + failed + nothing + waiting;
+  if (total > 0) {
+    const share = read / total;
+    out.push(`  ${bar(share)}  ${bold(`${Math.round(share * 100)}%`)} of saved pages read`);
+    const parts = [`${good(String(read))} read`, `${bad(String(failed))} failed`];
+    if (nothing > 0) parts.push(`${dim(String(nothing))} had nothing to read`);
+    if (waiting > 0) parts.push(`${warn(String(waiting))} still waiting`);
+    out.push(`  ${parts.join(dim("  ·  "))}`);
+    out.push("");
+  }
 
   // A browser writes no sync checkpoint, so the save rows are the only honest
   // answer to "when was this last brought in" for half the sources.
@@ -102,20 +111,47 @@ function renderStatusText(data: {
     const current = latest.get(row.provider);
     if (when && (!current || when > current)) latest.set(row.provider, when);
   }
-  if (latest.size > 0) {
-    lines.push("");
-    lines.push("  Last updated");
-    const width = Math.max(...[...latest.keys()].map((provider) => provider.length));
-    for (const [provider, when] of latest) {
-      lines.push(`    ${provider.padEnd(width)}  ${humanDate(when)}`);
-    }
+  const sources = [...latest.entries()].sort(([a], [b]) => a.localeCompare(b));
+  if (sources.length > 0) {
+    out.push(dim("  updated"));
+    out.push(...fields(sources.map(([provider, when]): [string, string] => [provider, ago(when)]), 4));
+    out.push("");
   }
 
-  return lines.join("\n");
+  out.push(dim(`  ${data.database}`));
+  return out.join("\n");
+}
+
+
+/** `search` as a person reads it: one hit, then where it came from and why. */
+function renderSearchText(query: string, hits: SearchResult[]): string {
+  if (hits.length === 0) {
+    return [`  No matches for “${query}”.`, "", dim("  Fewer words usually finds more.")].join("\n");
+  }
+  const out = [
+    heading("Search", `${plural(hits.length, "match", "matches")} for “${query}”`),
+    rule(),
+  ];
+  for (const [index, hit] of hits.entries()) {
+    out.push("");
+    out.push(`  ${dim(String(index + 1).padStart(2))}  ${bold(clip(hit.title, Math.max(40, (process.stdout.columns ?? 100) - 12)))}`);
+    const meta = [
+      host(hit.url),
+      hit.savedAt ? `saved ${ago(hit.savedAt)}` : "",
+      (hit.stars ?? 0) > 0 ? `${hit.stars} stars` : "",
+      hit.context ? "has a note" : "",
+    ].filter(Boolean);
+    out.push(`      ${dim(meta.join("  ·  "))}`);
+    if (hit.snippet) out.push(`      ${clip(hit.snippet, Math.max(40, (process.stdout.columns ?? 100) - 10))}`);
+    out.push(`      ${dim(`atlas get ${hit.id}`)}`);
+  }
+  return out.join("\n");
 }
 
 function printHelp(): void {
   console.log(`Bookmark Atlas — everything you saved, in one searchable place
+
+The command is  atlas  (or  bookmark-atlas , if you prefer to be explicit).
 
 First time?
   bookmark-atlas setup
@@ -311,7 +347,14 @@ async function main(): Promise<void> {
       const query = positional(args.slice(1)).join(" ").trim();
       if (!query) throw new Error("search requires a query");
       const limit = Number.parseInt(optionValue(args, "--limit") ?? "10", 10);
-      console.log(JSON.stringify(searchResources(db, query, limit), null, 2));
+      const hits = searchResources(db, query, limit);
+      // Piped output stays JSON: the palette parses it, and so does anything else
+      // that shells out. Prose is for the person watching.
+      console.log(
+        isInteractive && !args.includes("--json")
+          ? renderSearchText(query, hits)
+          : JSON.stringify(hits, null, 2),
+      );
       return;
     }
 
@@ -451,15 +494,19 @@ async function main(): Promise<void> {
       const steps = await runSetup(db, limit ? { limit } : {});
       const width = Math.max(...steps.map((step) => step.label.length));
       const failed = steps.filter((step) => !step.ok).length;
-      const out = ["Bookmark Atlas setup", ""];
+      const out = [heading("Setup", "one line per step"), rule()];
       for (const step of steps) {
-        out.push(`  ${step.ok ? "✓" : "!"} ${step.label.padEnd(width)}  ${step.detail}`);
+        const mark = step.ok ? good("✓") : bad("!");
+        const detail = step.ok ? step.detail : bad(step.detail);
+        out.push(`  ${mark} ${bold(step.label.padEnd(width))}   ${detail}`);
       }
       out.push("");
       out.push(
-        failed === 0
-          ? "  Done. Run  bookmark-atlas status  to see what is saved."
-          : `  ${failed} step${failed === 1 ? "" : "s"} could not finish. Run  bookmark-atlas status  to see what did.`,
+        dim(
+          failed === 0
+            ? "  Done. Run  atlas status  to see what is saved."
+            : `  ${failed} step${failed === 1 ? "" : "s"} could not finish. Run  atlas status  to see what did.`,
+        ),
       );
       console.log(out.join("\n"));
       return;
