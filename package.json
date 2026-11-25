@@ -13,7 +13,7 @@
     "knowledge-base"
   ],
   "license": "MIT",
-  "author": "Mæxim (https://github.com/ditfetzt)",
+  "author": "M\u00e6xim (https://github.com/ditfetzt)",
   "type": "module",
   "publishConfig": {
     "access": "public"
@@ -62,7 +62,8 @@
     "test": "node --test --test-concurrency=1",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build && npm run typecheck && npm test",
-    "build:helper": "bash scripts/build-helper.sh"
+    "build:helper": "bash scripts/build-helper.sh",
+    "prepare": "npm run build"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
