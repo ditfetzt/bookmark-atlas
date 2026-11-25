@@ -177,14 +177,14 @@ test("refresh runs every source in order and reports what changed", async () => 
     "enrich github-readmes --limit 25",
     "sync browsers",
   ]);
-  assert.equal(list.notice, "✓ GitHub +3 · X +3 · READMEs +25 · Browsers +3");
+  assert.equal(list.notice, "Done — 3 new stars, 3 new posts, 25 READMEs read, 3 bookmarks updated");
 });
 
 test("ctrl+r starts a refresh without waiting for it", () => {
   const { run } = fakeRunner(() => ({ ok: true, stdout: "{}" }));
   const list = palette(50, { cliRunner: run });
   list.handleInput(CTRL_R);
-  assert.match(list.notice ?? "", /refreshing GitHub/);
+  assert.match(list.notice ?? "", /Updating GitHub stars/);
 });
 
 test("a failed step reports why, and does not stop the rest", async () => {
@@ -209,7 +209,7 @@ test("a failed step reports why, and does not stop the rest", async () => {
   // purpose: joined together they push the reason off the one row there is.
   assert.equal(
     list.notice,
-    "⚠ X: tweetxvault sync bookmarks failed: ValueError: Vector column 'embedding'",
+    "⚠ X bookmarks: tweetxvault sync bookmarks failed: ValueError: Vector column 'embedding'",
   );
 });
 
@@ -219,7 +219,7 @@ test("a failed step with nothing on stderr still names the step", async () => {
   );
   const list = palette(9, { cliRunner: run });
   await list.refresh();
-  assert.equal(list.notice, "⚠ X failed");
+  assert.equal(list.notice, "⚠ X bookmarks failed");
 });
 
 test("a step reporting no change reads as such", async () => {
@@ -228,7 +228,7 @@ test("a step reporting no change reads as such", async () => {
   await list.refresh();
   assert.equal(
     list.notice,
-    "✓ GitHub no change · X no change · READMEs no change · Browsers no change",
+    "Done — no new stars, no new posts, no new READMEs, browsers unchanged",
   );
 });
 
@@ -397,7 +397,7 @@ test("ctrl+n writes a note through the CLI, and esc cancels without writing", as
   list.handleInput("\r");
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(calls, ["note 1 why it matters"]);
-  assert.equal(list.notice, "✎ note saved");
+  assert.equal(list.notice, "Note saved.");
 });
 
 test("a failed note write is reported and the note is rolled back", async () => {
@@ -407,7 +407,7 @@ test("a failed note write is reported and the note is rolled back", async () => 
   for (const character of "temporary") list.handleInput(character);
   list.handleInput("\r");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(list.notice, "✎ note not saved");
+  assert.equal(list.notice, "The note wasn't saved. Try again.");
   assert.equal(list.filtered[0]?.title, "Bookmark one");
 });
 

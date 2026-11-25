@@ -114,6 +114,9 @@ const LIST_SQL = `
     (SELECT MAX(s.saved_at) FROM saves s WHERE s.resource_id = r.id AND s.unsaved_at IS NULL) AS savedAt,
     (SELECT COUNT(*) FROM x_media m WHERE m.resource_id = r.id AND m.type = 'photo') AS photos,
     (SELECT COUNT(*) FROM x_media m WHERE m.resource_id = r.id AND m.type = 'video') AS videos,
+    (SELECT i.provider FROM saves s JOIN integrations i ON i.id = s.integration_id
+      WHERE s.resource_id = r.id AND s.unsaved_at IS NULL
+      ORDER BY s.saved_at DESC, s.id DESC LIMIT 1) AS provider,
     n.context AS context,
     g.stars AS stars,
     COALESCE(g.archived, 0) AS archived,
@@ -134,6 +137,8 @@ type Bookmark = {
 	savedAt: string | null;
 	photos: number;
 	videos: number;
+	/** Where the most recent active save came from: github, x, brave, safari… */
+	provider: string | null;
 	context: string | null;
 	stars: number | null;
 	archived: number;
@@ -142,6 +147,62 @@ type Bookmark = {
 
 /** Which source a bookmark came from. */
 type SourceFilter = "all" | "github" | "x" | "browsers";
+
+/**
+ * What kind of thing this is, in words. The list shows this in place of the date,
+ * because "is this a repository, a post or a bookmark?" is a question you ask of
+ * every row, and the date is a question you ask of one.
+ */
+const SOURCE_LABELS: Record<string, string> = {
+	github: "GitHub",
+	x: "X",
+	browsers: "Browser",
+};
+
+/** The same, for the detail pane, where there is room to be specific. */
+const TYPE_LABELS: Record<string, string> = {
+	github_repository: "GitHub repo",
+	x_post: "Post on X",
+	web_page: "Browser bookmark",
+};
+
+const PROVIDER_LABELS: Record<string, string> = {
+	brave: "Brave",
+	ego: "Ego Browser",
+	safari: "Safari",
+	firefox: "Firefox",
+	chrome: "Chrome",
+	chromium: "Chromium",
+	edge: "Edge",
+	vivaldi: "Vivaldi",
+	arc: "Arc",
+	opera: "Opera",
+	github: "GitHub",
+	x: "X",
+};
+
+const MONTHS = [
+	"January",
+	"February",
+	"March",
+	"April",
+	"May",
+	"June",
+	"July",
+	"August",
+	"September",
+	"October",
+	"November",
+	"December",
+];
+
+/** `2024-06-18` as `18 June 2024`: a date people read, not one they parse. */
+function formatDate(iso: string | null | undefined): string {
+	if (!iso) return "";
+	const date = new Date(iso);
+	if (Number.isNaN(date.getTime())) return "";
+	return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+}
 
 function sourceOf(bookmark: Bookmark): "github" | "x" | "browsers" {
 	if (bookmark.type === "x_post") return "x";
@@ -529,7 +590,7 @@ export class BookmarkPalette implements Component, Focusable {
 		this.cliRunner = options.cliRunner ?? runCli;
 		this.theme = theme;
 		this.done = done;
-		this.input = new Input({ placeholder: "Search title, author, description, url…" });
+		this.input = new Input({ placeholder: "Search anything you saved — a title, a word from the page, a site…" });
 		const initialQuery = options.initialQuery ?? "";
 		if (initialQuery) this.input.setValue(initialQuery);
 		this.filtered = this.applyFilter(initialQuery);
@@ -730,11 +791,11 @@ export class BookmarkPalette implements Component, Focusable {
 		const bookmark = this.selectedBookmark();
 		if (!bookmark) return;
 		const base = this.items;
-		this.notice = "↳ finding related…";
+		this.notice = "Looking for related bookmarks…";
 		this.requestRender?.();
 		const result = await this.cliRunner(["related", String(bookmark.id), "--limit", "40"]);
 		if (!result.ok) {
-			this.notice = "↳ related lookup failed";
+			this.notice = "Couldn't work out what's related. Try again in a moment.";
 			this.requestRender?.();
 			return;
 		}
@@ -742,7 +803,7 @@ export class BookmarkPalette implements Component, Focusable {
 		try {
 			hits = JSON.parse(result.stdout) as Array<{ id: number; whyRelated?: string[] }>;
 		} catch {
-			this.notice = "↳ related lookup returned invalid data";
+			this.notice = "The related-bookmarks search replied with something unreadable.";
 			this.requestRender?.();
 			return;
 		}
@@ -752,7 +813,7 @@ export class BookmarkPalette implements Component, Focusable {
 			return item ? [item] : [];
 		});
 		if (items.length === 0) {
-			this.notice = "↳ nothing related found";
+			this.notice = "Nothing else you've saved is closely related to this.";
 			this.requestRender?.();
 			return;
 		}
@@ -774,17 +835,37 @@ export class BookmarkPalette implements Component, Focusable {
 	async refresh(): Promise<void> {
 		if (this.refreshing) return;
 		if (!existsSync(CLI_PATH)) {
-			this.notice = "refresh unavailable: CLI not found";
+			this.notice = "Bookmark Atlas is only half installed — reinstall the package.";
 			this.requestRender?.();
 			return;
 		}
 		const steps = [
-			{ label: "GitHub", args: ["sync", "github"], key: "imported" },
-			{ label: "X", args: ["collect", "x", "--fast"], key: "imported" },
-			{ label: "READMEs", args: ["enrich", "github-readmes", "--limit", "25"], key: "enriched" },
+			{
+				label: "GitHub stars",
+				args: ["sync", "github"],
+				key: "imported",
+				done: (count: number) => (count > 0 ? `${count} new stars` : "no new stars"),
+			},
+			{
+				label: "X bookmarks",
+				args: ["collect", "x", "--fast"],
+				key: "imported",
+				done: (count: number) => (count > 0 ? `${count} new posts` : "no new posts"),
+			},
+			{
+				label: "READMEs",
+				args: ["enrich", "github-readmes", "--limit", "25"],
+				key: "enriched",
+				done: (count: number) => (count > 0 ? `${count} READMEs read` : "no new READMEs"),
+			},
 			// Last because it is the cheapest and the only one that can fail per
 			// source: a blocked Safari plist reports itself without stopping the run.
-			{ label: "Browsers", args: ["sync", "browsers"], key: "imported" },
+			{
+				label: "browsers",
+				args: ["sync", "browsers"],
+				key: "imported",
+				done: (count: number) => (count > 0 ? `${count} bookmarks updated` : "browsers unchanged"),
+			},
 		];
 		this.refreshing = true;
 		const parts: string[] = [];
@@ -792,7 +873,7 @@ export class BookmarkPalette implements Component, Focusable {
 		let failed = false;
 		try {
 			for (const step of steps) {
-				this.notice = `↻ refreshing ${step.label}\u2026`;
+				this.notice = `Updating ${step.label}\u2026`;
 				this.requestRender?.();
 				const result = await this.cliRunner(step.args);
 				if (!result.ok) {
@@ -804,7 +885,7 @@ export class BookmarkPalette implements Component, Focusable {
 					continue;
 				}
 				const count = countFrom(result.stdout, step.key);
-				parts.push(`${step.label} ${count === null ? "done" : count > 0 ? `+${count}` : "no change"}`);
+				parts.push(count === null ? `${step.label} updated` : step.done(count));
 			}
 		} finally {
 			this.refreshing = false;
@@ -816,7 +897,7 @@ export class BookmarkPalette implements Component, Focusable {
 			this.selected = Math.min(this.selected, Math.max(0, this.filtered.length - 1));
 			// A failure is what the reader needs; the counts of what did work are
 			// secondary, and joining both only pushes the reason off the row.
-			this.notice = failed ? `⚠ ${failures.join(" · ")}` : `✓ ${parts.join(" · ")}`;
+			this.notice = failed ? `⚠ ${failures.join(" · ")}` : `Done — ${parts.join(", ")}`;
 			this.requestRender?.();
 		}
 	}
@@ -879,21 +960,21 @@ export class BookmarkPalette implements Component, Focusable {
 	private async openBrowserPicker(): Promise<void> {
 		if (this.browserPicker) return;
 		if (!existsSync(CLI_PATH)) {
-			this.notice = "browser selection unavailable: CLI not found";
+			this.notice = "Bookmark Atlas is only half installed — reinstall the package.";
 			this.requestRender?.();
 			return;
 		}
-		this.notice = "↻ reading browsers…";
+		this.notice = "Reading the list of browsers…";
 		this.requestRender?.();
 		const result = await this.cliRunner(["browsers"]);
 		if (!result.ok) {
-			this.notice = "⚠ could not read browsers";
+			this.notice = "Couldn't read the list of browsers on this computer.";
 			this.requestRender?.();
 			return;
 		}
 		const entries = parseBrowserList(result.stdout);
 		if (entries.length === 0) {
-			this.notice = "no browsers found";
+			this.notice = "No web browser found on this computer.";
 			this.requestRender?.();
 			return;
 		}
@@ -941,7 +1022,7 @@ export class BookmarkPalette implements Component, Focusable {
 		const picker = this.browserPicker;
 		if (!picker) return;
 		picker.saving = true;
-		this.notice = "↻ applying browser selection…";
+		this.notice = "Saving your choice…";
 		this.requestRender?.();
 
 		const on = picker.entries.filter((entry) => entry.enabled).map((entry) => entry.provider);
@@ -953,7 +1034,7 @@ export class BookmarkPalette implements Component, Focusable {
 		const saved = await this.cliRunner(["browsers", "--enable", request]);
 		if (!saved.ok) {
 			picker.saving = false;
-			this.notice = "⚠ could not save the browser selection";
+			this.notice = "Couldn't save your choice. Nothing was changed.";
 			this.requestRender?.();
 			return;
 		}
@@ -969,8 +1050,8 @@ export class BookmarkPalette implements Component, Focusable {
 		this.filtered = this.applyFilter(this.input.getValue());
 		this.selected = Math.min(this.selected, Math.max(0, this.filtered.length - 1));
 		const hidden = synced.ok ? countFrom(synced.stdout, "removed") : null;
-		let notice = "✓ browsers updated";
-		if (!synced.ok) notice = "⚠ selection saved, but the sync failed";
+		let notice = "Done.";
+		if (!synced.ok) notice = "Your choice was saved, but importing the bookmarks failed.";
 		else if (hidden !== null && hidden > 0) {
 			notice = `✓ browsers updated · ${hidden} bookmark${hidden === 1 ? "" : "s"} hidden`;
 		}
@@ -1005,14 +1086,14 @@ export class BookmarkPalette implements Component, Focusable {
 		const bookmark = this.items.find((item) => item.id === id);
 		const previous = bookmark?.context ?? null;
 		if (bookmark) bookmark.context = text || null;
-		this.notice = "✎ saving note…";
+		this.notice = "Saving the note…";
 		this.requestRender?.();
 		const result = await this.cliRunner(["note", String(id), text]);
 		if (!result.ok && bookmark) {
 			bookmark.context = previous;
-			this.notice = "✎ note not saved";
+			this.notice = "The note wasn't saved. Try again.";
 		} else {
-			this.notice = text ? "✎ note saved" : "✎ note cleared";
+			this.notice = text ? "Note saved." : "Note removed.";
 			contentCache = null;
 		}
 		this.requestRender?.();
@@ -1096,7 +1177,7 @@ export class BookmarkPalette implements Component, Focusable {
 		if (matchesKey(data, "ctrl+n")) {
 			const bookmark = this.selectedBookmark();
 			if (bookmark) {
-				const input = new Input({ placeholder: "Why does this bookmark matter?" });
+				const input = new Input({ placeholder: "Why does this matter to you?" });
 				input.setValue(bookmark.context ?? "");
 				this.noteEdit = { id: bookmark.id, input };
 				this.requestRender?.();
@@ -1228,7 +1309,7 @@ export class BookmarkPalette implements Component, Focusable {
 				lines.push(row(""));
 				continue;
 			}
-			const label = (entry.name === "" ? "All topics" : `#${entry.name}`).padEnd(30);
+			const label = (entry.name === "" ? "Everything" : `#${entry.name}`).padEnd(30);
 			const text = `${index === selected ? "▸" : " "} ${label}${String(entry.count).padStart(4)}`;
 			lines.push(
 				row(
@@ -1237,7 +1318,7 @@ export class BookmarkPalette implements Component, Focusable {
 			);
 		}
 		lines.push(theme.fg("border", `└${"─".repeat(width - 2)}┘`));
-		lines.push(theme.fg("dim", "  ↑↓ navigate · enter filter · esc cancel"));
+		lines.push(theme.fg("dim", "  ↑↓ to choose · enter to filter · esc to cancel"));
 		return lines;
 	}
 
@@ -1262,7 +1343,7 @@ export class BookmarkPalette implements Component, Focusable {
 		const lines: string[] = [theme.fg("border", `┌${"─".repeat(width - 2)}┐`)];
 		lines.push(
 			row(
-				theme.fg("accent", theme.bold("Import bookmarks from")) +
+				theme.fg("accent", theme.bold("Which browsers should Bookmark Atlas read?")) +
 					theme.fg("dim", `  ${on} of ${entries.length} on`),
 			),
 		);
@@ -1289,12 +1370,12 @@ export class BookmarkPalette implements Component, Focusable {
 			);
 		}
 		lines.push(theme.fg("border", `└${"─".repeat(width - 2)}┘`));
-		lines.push(theme.fg("dim", "  ↑↓ navigate · space toggle · enter save · esc cancel"));
+		lines.push(theme.fg("dim", "  ↑↓ to move · space switches one on or off · enter saves"));
 		lines.push(
-			theme.fg("dim", "  pages = distinct links · new = not in any other browser"),
+			theme.fg("dim", "  pages = different links · only here = not saved in any other browser"),
 		);
 		lines.push(
-			theme.fg("dim", "  switching a browser off hides its bookmarks from search and recall"),
+			theme.fg("dim", "  switching one off hides its bookmarks from search without deleting them."),
 		);
 		return lines;
 	}
@@ -1314,35 +1395,38 @@ export class BookmarkPalette implements Component, Focusable {
 
 		const body = [
 			theme.fg("accent", theme.bold("Bookmark Atlas")),
-			theme.fg("dim", "  GitHub stars, X posts and browser bookmarks, read from a local database."),
+			theme.fg("dim", "  Everything you saved — GitHub stars, X posts, browser bookmarks — in one place."),
+			theme.fg("dim", "  Type to search it all, including the words on the pages themselves."),
 			"",
-			theme.fg("dim", "  Type to search titles and captured text, arrows to move, enter to insert."),
-			"",
-			theme.fg("accent", "Navigate"),
+			theme.fg("accent", "Move around"),
 			key("↑ / ↓", "one row"),
-			key("Fn+↑ / Fn+↓", "ten rows (Page Up/Down)"),
-			key("Fn+← / Fn+→", "first / last (Home/End)"),
-			key("Cmd+↑ / Cmd+↓", "ten rows, where the terminal forwards Cmd"),
+			key("Fn+↑ / Fn+↓", "ten rows"),
+			key("Fn+← / Fn+→", "first / last"),
+			key("Cmd+↑ / Cmd+↓", "ten rows, where the terminal passes Cmd through"),
 			"",
-			theme.fg("accent", "Filter"),
-			key("tab / shift+tab", "All → GitHub → X → Browsers"),
+			theme.fg("accent", "Narrow the list"),
+			key("tab / shift+tab", "Everything → GitHub → X → Browser"),
 			key("ctrl+a", "hide archived repositories"),
-			key("ctrl+d", "only what was added in the last 7 days"),
+			key("ctrl+d", "only what you added in the last 7 days"),
 			key("ctrl+t", "filter by topic"),
-			key("ctrl+b", "choose which browsers to import from"),
-			key("ctrl+l", "pivot the list to what is related to this bookmark"),
-			key("ctrl+x", "mark this bookmark, so enter inserts several at once"),
-			key("ctrl+s", "sort: newest, oldest, stars, A-Z (best match appears once you search)"),
+			key("ctrl+b", "choose which browsers to read"),
+			key("ctrl+l", "show what relates to this bookmark"),
+			key("ctrl+s", "change the order: newest, oldest, most stars, A to Z"),
 			"",
-			theme.fg("accent", "Act"),
-			key("enter", "insert title, url and content into the editor"),
-			key("ctrl+e", "read the full README or post text"),
+			theme.fg("accent", "Do something with it"),
+			key("enter", "add it to your message"),
+			key("ctrl+x", "pick it, so enter adds several at once"),
+			key("ctrl+e", "read the whole page"),
 			key("ctrl+n", "write a note: why this matters to you"),
-			key("ctrl+y", "copy the url"),
-			key("ctrl+o", "open in the browser"),
-			key("ctrl+r", "fetch new bookmarks (GitHub, X, READMEs, browsers)"),
+			key("ctrl+y", "copy the address"),
+			key("ctrl+o", "open it in your browser"),
+			key("ctrl+r", "fetch anything new from GitHub, X, READMEs and browsers"),
 			"",
-			key("? / f1", "this help"),
+			theme.fg("accent", "What the marks mean"),
+			key("📝", "you wrote a note about it"),
+			key("●", "you picked it, so enter adds it too"),
+			"",
+			key("? / f1", "this page"),
 			key("esc", "close"),
 		];
 
@@ -1372,15 +1456,8 @@ export class BookmarkPalette implements Component, Focusable {
 		lines.push(theme.fg("border", `┌${"─".repeat(width - 2)}┐`));
 		lines.push(
 			row(
-					theme.fg("accent", theme.bold(this.relatedBase ? "Related" : this.ranked ? "Consult" : "Bookmark Atlas")) +
-					theme.fg(
-						"dim",
-						this.relatedBase
-							? `  ${this.items.length} related  ·  ${this.filtered.length} shown`
-							: this.ranked
-								? `  ${this.items.length} matches  ·  ${this.filtered.length} shown`
-								: `  ${this.items.length} bookmarks  ·  ${this.filtered.length} shown`,
-					),
+						theme.fg("accent", theme.bold(this.relatedBase ? "Related bookmarks" : this.ranked ? "Suggested for this project" : "Bookmarks")) +
+					theme.fg("dim", `  ${this.filtered.length} of ${this.items.length}`),
 			),
 		);
 		lines.push(
@@ -1391,12 +1468,22 @@ export class BookmarkPalette implements Component, Focusable {
 			),
 		);
 		const counts = this.sourceCounts();
+		// What the list is ordered by, in words rather than in the name of a variable.
+		const SORT_LABELS: Record<string, string> = {
+			relation: "Most related first",
+			relevance: "Best match",
+			newest: "Newest first",
+			oldest: "Oldest first",
+			stars: "Most stars",
+			alpha: "A to Z",
+		};
 		// Without a query (or a consult ranking) there is nothing to be relevant to.
-		const sortLabel = this.relatedBase
-			? "by relation"
+		const sortKind = this.relatedBase
+			? "relation"
 			: this.sortMode === "relevance" && !this.hasQuery() && !this.ranked
 				? "newest"
 				: this.sortMode;
+		const sortLabel = SORT_LABELS[sortKind] ?? sortKind;
 		const chip = (label: string, value: SourceFilter, count: number): string => {
 			const text = ` ${label} ${count} `;
 			return this.sourceFilter === value
@@ -1407,15 +1494,15 @@ export class BookmarkPalette implements Component, Focusable {
 			on ? theme.bg("selectedBg", theme.fg("accent", ` ${label} `)) : theme.fg("dim", ` ${label} `);
 		lines.push(
 			row(
-				chip("All", "all", counts.all) +
+				chip("Everything", "all", counts.all) +
 					chip("GitHub", "github", counts.github) +
 					chip("X", "x", counts.x) +
-					chip("Browsers", "browsers", counts.browsers) +
-					toggle("hide archived", this.hideArchived) +
-					toggle(`recent ${RECENT_DAYS}d`, this.recentOnly) +
+					chip("Browser", "browsers", counts.browsers) +
+					toggle("Hide archived", this.hideArchived) +
+					toggle("This week", this.recentOnly) +
 					(this.topic ? toggle(`#${this.topic}`, true) : "") +
-					theme.fg("dim", ` sort:${sortLabel} `) +
-					theme.fg("dim", this.notice ?? "? help"),
+					theme.fg("dim", ` ${sortLabel}  ·  `) +
+					theme.fg("dim", this.notice ?? "? All keys"),
 			),
 		);
 		lines.push(theme.fg("border", `├${"─".repeat(width - 2)}┤`));
@@ -1426,40 +1513,42 @@ export class BookmarkPalette implements Component, Focusable {
 		const start = Math.max(0, Math.min(this.selected - Math.floor(LIST_ROWS / 2), maxStart));
 		// Numbers are absolute positions in the current view, so they stay stable while scrolling.
 		const ordinalWidth = Math.max(2, String(this.filtered.length).length);
-		// Swap the date column for the star count while sorting by it, so the order is legible.
-		const showStars = this.sortMode === "stars";
+		// "Swap the date column for the star count while sorting by it" is gone with
+		// the date column. The count now sits in the detail pane, where it has room.
 		for (let offset = 0; offset < listRows; offset += 1) {
 			const index = start + offset;
 			const bookmark = this.filtered[index];
 			if (!bookmark) {
 				lines.push(
-					row(index === 0 && this.filtered.length === 0 ? theme.fg("warning", "No bookmarks match.") : ""),
+					row(
+						index === 0 && this.filtered.length === 0
+							? theme.fg(
+									"warning",
+									this.items.length === 0
+										? "Nothing here yet. Press ctrl+r to bring in your GitHub stars, X bookmarks and browser bookmarks."
+										: "Nothing matches that. Try fewer words, or press esc to clear the search.",
+								)
+							: "",
+					),
 				);
 				continue;
 			}
 			const marker = index === this.selected ? theme.fg("accent", "▸") : " ";
 			const ordinal = String(index + 1).padStart(ordinalWidth);
-			const date = savedOn(bookmark).slice(0, 10) || "----------";
-			const leading = showStars ? formatStars(bookmark.stars).padEnd(10) : date;
+			// What kind of thing this is, not when it was saved: "is this a repo, a post
+			// or a page?" is a question asked of every row, and the date of one.
+			const source = (SOURCE_LABELS[sourceOf(bookmark)] ?? "Bookmark").padEnd(7);
 			const author = truncateToWidth((bookmark.author ?? "").replace(/^@/, ""), 14, "…");
-			// A note is the strongest signal recall has, so it is marked and coloured to
-			// stand out from the media badges.
-			const media = [
-				bookmark.photos ? `📷${bookmark.photos}` : "",
-				bookmark.videos ? `🎬${bookmark.videos}` : "",
-			]
-				.filter(Boolean)
-				.join(" ");
+			// A note is the strongest signal recall has, so it is marked to stand out.
 			const badge =
-				(media ? theme.fg("dim", `  ${media}`) : "") +
 				(this.marked.has(bookmark.id) ? theme.fg("accent", " ●") : "") +
 				(bookmark.context ? theme.fg("accent", " 📝") : "");
 			const title = truncateToWidth(
 				bookmark.title.replace(/\s+/g, " "),
-				Math.max(10, innerWidth - 44 - ordinalWidth),
+				Math.max(10, innerWidth - 41 - ordinalWidth),
 				"…",
 			);
-			const text = `${marker} ${ordinal}  ${leading}  ${author.padEnd(14)}  ${title}${badge}`;
+			const text = `${marker} ${ordinal}  ${source}  ${author.padEnd(14)}  ${title}${badge}`;
 			lines.push(
 				row(
 					index === this.selected
@@ -1491,25 +1580,32 @@ export class BookmarkPalette implements Component, Focusable {
 		lines.push(row(bookmark ? theme.fg("mdLinkUrl", bookmark.url) : ""));
 		const meta = bookmark
 			? [
-					bookmark.author,
-					(bookmark.savedAt ?? "").slice(0, 10),
-					bookmark.type,
-					`${bookmark.photos} photos · ${bookmark.videos} videos`,
+					TYPE_LABELS[bookmark.type] ?? bookmark.type.replace(/_/g, " "),
+					(bookmark.stars ?? 0) > 0 ? formatStars(bookmark.stars) : "",
+					bookmark.author ? `by ${bookmark.author.replace(/^@/, "")}` : "",
+					bookmark.savedAt ? `saved ${formatDate(bookmark.savedAt)}` : "",
+					// Only a browser bookmark needs to say which browser: for the rest the
+					// type already answers it, and "from GitHub" next to "GitHub repo" is noise.
+					sourceOf(bookmark) === "browsers" && bookmark.provider
+						? `from ${PROVIDER_LABELS[bookmark.provider] ?? bookmark.provider}`
+						: "",
+					bookmark.photos ? `${bookmark.photos} photo${bookmark.photos === 1 ? "" : "s"}` : "",
+					bookmark.videos ? `${bookmark.videos} video${bookmark.videos === 1 ? "" : "s"}` : "",
 				]
 					.filter(Boolean)
 					.join("  ·  ")
 			: "";
 		lines.push(row(theme.fg("dim", meta)));
 		const why = bookmark ? (this.reasons.get(bookmark.id) ?? []) : [];
-		lines.push(row(why.length > 0 ? theme.fg("accent", `why: ${why.join(" · ")}`) : ""));
+		lines.push(row(why.length > 0 ? theme.fg("accent", `Why this one: ${why.join(" · ")}`) : ""));
 		lines.push(
 			row(
 				reading
 					? theme.fg(
 							"dim",
-							`${offset + 1}-${Math.min(offset + excerptRows, this.previewTotal)} of ${this.previewTotal} lines · ↑↓ scroll · esc back`,
+							`Lines ${offset + 1}–${Math.min(offset + excerptRows, this.previewTotal)} of ${this.previewTotal} · ↑↓ to scroll · esc to go back`,
 						)
-					: theme.fg("dim", excerptLines.length > EXCERPT_ROWS ? "ctrl+e to read the full text" : ""),
+					: theme.fg("dim", excerptLines.length > EXCERPT_ROWS ? "Press ctrl+e to read the whole page" : ""),
 			),
 		);
 
@@ -1530,12 +1626,12 @@ export class BookmarkPalette implements Component, Focusable {
 			theme.fg(
 				"dim",
 				this.noteEdit
-					? "  enter save note · esc cancel"
+					? "  enter saves the note · esc cancels"
 					: reading
-						? "  ↑↓ scroll · enter insert · esc back · ? help"
+						? "  ↑↓ scroll · enter adds it to your message · esc goes back · ? all keys"
 						: this.marked.size > 0
-							? `  ${this.marked.size} marked · enter insert all · ctrl+x unmark · esc close`
-							: "  ↑↓ move · enter insert · ctrl+e read · ctrl+n note · ctrl+l related · esc close",
+							? `  ${this.marked.size} picked · enter adds all ${this.marked.size} · ctrl+x to unpick`
+							: "  ↑↓ move · enter adds it to your message · ? all keys",
 			),
 		);
 		return lines;
@@ -1552,18 +1648,12 @@ export default function (pi: ExtensionAPI) {
 		description: "Search your GitHub stars, X posts, and browser bookmarks",
 		handler: async (args: string, ctx: ExtensionCommandContext) => {
 			if (ctx.mode !== "tui") {
-				if (ctx.hasUI) ctx.ui.notify("/bookmarks requires interactive TUI mode", "warning");
+				if (ctx.hasUI) ctx.ui.notify("The bookmark list only runs inside pi, not in a pipe.", "warning");
 				return;
 			}
-			if (!existsSync(DB_PATH)) {
-				ctx.ui.notify(`Bookmark Atlas database not found at ${DB_PATH}`, "error");
-				return;
-			}
+			// No early return on an empty or missing database: the palette opens and says
+			// how to fill it, which is the only instruction a first run needs.
 			const items = loadBookmarks();
-			if (items.length === 0) {
-				ctx.ui.notify("No bookmarks found in the Bookmark Atlas database.", "warning");
-				return;
-			}
 			const result = await ctx.ui.custom<Action>(
 				(tui, theme, _keybindings, done) =>
 					new BookmarkPalette(items, theme, done, {
@@ -1580,8 +1670,8 @@ export default function (pi: ExtensionAPI) {
 			ctx.ui.setEditorText(details.map(insertText).join("\n\n---\n\n"));
 			ctx.ui.notify(
 				details.length === 1
-					? `Inserted bookmark #${details[0]?.id}`
-					: `Inserted ${details.length} bookmarks`,
+					? `Added "${truncateToWidth(details[0]?.title ?? "bookmark", 40, "…")}" to your message`
+					: `Added ${details.length} bookmarks to your message`,
 				"info",
 			);
 		},

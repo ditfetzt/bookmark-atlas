@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **The palette opens with nothing collected.** It used to refuse and print the path of a database file, which tells a first-time reader nothing. It now opens on an empty list that says `Nothing here yet. Press ctrl+r to bring in your GitHub stars, X bookmarks and browser bookmarks.`, and `ctrl+r` works from there.
+
+### Changed
+
+- **The palette speaks plainly.** Every string a person reads was rewritten for someone who does not know how the software is built. A row now starts with what kind of thing it is — `▸ 1  GitHub  ml-explore  mlx — …` — instead of a bare date; the detail pane spells out `Browser bookmark · saved 18 June 2024 · from Brave` where it used to print `2024-06-18 · web_page · 0 photos · 0 videos`; the header reads `10 of 279`; and the filter chips, sort names, notices, pickers, help screen and insert confirmation all say what they mean. The unexplained `📷2 🎬1` badges left the list for words in the detail pane, and the two marks that remain are explained under `?`.
+- The bottom bar shows three hints instead of six. `?` holds the rest.
+
 ### Fixed
 
 - **A failed refresh in the palette said only "X failed"**, leaving the next question — why? — to be answered by running the command by hand. The notice now carries the first line the CLI wrote to stderr, which is the actual reason.
