@@ -12,6 +12,27 @@ export type CollectXOptions = {
   fast?: boolean;
 };
 
+/**
+ * One line that says what actually failed.
+ *
+ * TweetXVault is a Python program, so a crash arrives as a rich traceback: a
+ * boxed stack of frames ending in `ValueError: ...`, wrapped across dozens of
+ * lines. Passing that through turns a one-line failure into a wall of text in
+ * the CLI, and in a palette notice that has room for a single row.
+ */
+export function summariseToolError(output: string): string {
+  const flat = output.replace(/[\u2500-\u257f]/g, " ").replace(/\s+/g, " ").trim();
+  if (!flat) return "";
+  // The last exception in the text is the one that ended the run; earlier ones
+  // are usually the same failure echoed up a stack frame. The message runs from
+  // the name to the end of the last one, so it cannot swallow a later exception.
+  const names = [...flat.matchAll(/([A-Za-z_][\w.]*(?:Error|Exception)): /g)];
+  const last = names.at(-1);
+  if (!last || last.index === undefined) return output.trim();
+  const start = last.index + last[0].length;
+  return `${last[1] ?? "Error"}: ${flat.slice(start, start + 240).trim()}`;
+}
+
 function run(executable: string, args: string[]): void {
   const result = spawnSync(executable, args, {
     encoding: "utf8",
@@ -20,7 +41,7 @@ function run(executable: string, args: string[]): void {
   });
   if (result.error) throw new Error(`Unable to run ${executable}: ${result.error.message}`);
   if (result.status !== 0) {
-    const detail = (result.stderr || result.stdout || "").trim();
+    const detail = summariseToolError(result.stderr || result.stdout || "");
     throw new Error(`${executable} ${args.join(" ")} failed${detail ? `: ${detail}` : ""}`);
   }
 }

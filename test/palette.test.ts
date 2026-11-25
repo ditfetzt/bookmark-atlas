@@ -112,7 +112,7 @@ const F1 = "\x1bOP";
 const ESCAPE = "\x1b";
 
 /** A stand-in for the CLI that records each call and returns a chosen payload. */
-function fakeRunner(handler: (args: string[]) => { ok: boolean; stdout: string }): {
+function fakeRunner(handler: (args: string[]) => { ok: boolean; stdout: string; stderr?: string }): {
   calls: string[];
   run: (args: string[]) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
 } {
@@ -187,9 +187,15 @@ test("ctrl+r starts a refresh without waiting for it", () => {
   assert.match(list.notice ?? "", /refreshing GitHub/);
 });
 
-test("a failed step is reported and does not stop the rest", async () => {
+test("a failed step reports why, and does not stop the rest", async () => {
   const { calls, run } = fakeRunner((args) =>
-    args[0] === "collect" ? { ok: false, stdout: "" } : { ok: true, stdout: JSON.stringify({ imported: 1, enriched: 1 }) },
+    args[0] === "collect"
+      ? {
+          ok: false,
+          stdout: "",
+          stderr: "tweetxvault sync bookmarks failed: ValueError: Vector column 'embedding'\n",
+        }
+      : { ok: true, stdout: JSON.stringify({ imported: 1, enriched: 1 }) },
   );
   const list = palette(9, { cliRunner: run });
   await list.refresh();
@@ -199,7 +205,21 @@ test("a failed step is reported and does not stop the rest", async () => {
     "enrich github-readmes --limit 25",
     "sync browsers",
   ]);
-  assert.equal(list.notice, "⚠ GitHub +1 · X failed · READMEs +1 · Browsers +1");
+  // The reason, not just the label. The counts of what did work are left out on
+  // purpose: joined together they push the reason off the one row there is.
+  assert.equal(
+    list.notice,
+    "⚠ X: tweetxvault sync bookmarks failed: ValueError: Vector column 'embedding'",
+  );
+});
+
+test("a failed step with nothing on stderr still names the step", async () => {
+  const { run } = fakeRunner((args) =>
+    args[0] === "collect" ? { ok: false, stdout: "" } : { ok: true, stdout: "{}" },
+  );
+  const list = palette(9, { cliRunner: run });
+  await list.refresh();
+  assert.equal(list.notice, "⚠ X failed");
 });
 
 test("a step reporting no change reads as such", async () => {

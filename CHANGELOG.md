@@ -4,6 +4,13 @@ Notable changes to this project. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A failed refresh in the palette said only "X failed"**, leaving the next question — why? — to be answered by running the command by hand. The notice now carries the first line the CLI wrote to stderr, which is the actual reason.
+- **A failed `collect x` printed a whole Python traceback.** TweetXVault is a Python program, so its failures arrive as a boxed stack of frames wrapped across dozens of lines, and that text became the error message. The last exception line is now extracted and shown on its own; an ordinary one-line error still reads exactly as the tool wrote it.
+
 ## [0.2.0] - 2026-10-05
 
 Bookmark Atlas used to know what you saved. Now it knows what is *in* it.

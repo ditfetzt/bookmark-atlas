@@ -435,6 +435,14 @@ function runCli(args: string[]): Promise<CliResult> {
 }
 
 /** Pull one named count out of a CLI JSON payload, when it printed one. */
+/**
+ * The first line with something on it. The CLI prints one line per failure, but
+ * a tool behind it can still emit a stack, and a notice has room for one row.
+ */
+function firstLine(text: string): string {
+	return text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
+}
+
 function countFrom(stdout: string, key: string): number | null {
 	try {
 		const value = JSON.parse(stdout) as Record<string, unknown>;
@@ -780,6 +788,7 @@ export class BookmarkPalette implements Component, Focusable {
 		];
 		this.refreshing = true;
 		const parts: string[] = [];
+		const failures: string[] = [];
 		let failed = false;
 		try {
 			for (const step of steps) {
@@ -788,7 +797,10 @@ export class BookmarkPalette implements Component, Focusable {
 				const result = await this.cliRunner(step.args);
 				if (!result.ok) {
 					failed = true;
-					parts.push(`${step.label} failed`);
+					// The reason, not just the label: "X failed" leaves the next question
+					// (why?) to be answered by running the command by hand.
+					const reason = firstLine(result.stderr) || firstLine(result.stdout);
+					failures.push(reason ? `${step.label}: ${reason}` : `${step.label} failed`);
 					continue;
 				}
 				const count = countFrom(result.stdout, step.key);
@@ -802,7 +814,9 @@ export class BookmarkPalette implements Component, Focusable {
 			this.images.clear();
 			this.filtered = this.applyFilter(this.input.getValue());
 			this.selected = Math.min(this.selected, Math.max(0, this.filtered.length - 1));
-			this.notice = `${failed ? "⚠" : "✓"} ${parts.join(" · ")}`;
+			// A failure is what the reader needs; the counts of what did work are
+			// secondary, and joining both only pushes the reason off the row.
+			this.notice = failed ? `⚠ ${failures.join(" · ")}` : `✓ ${parts.join(" · ")}`;
 			this.requestRender?.();
 		}
 	}
