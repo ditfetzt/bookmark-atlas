@@ -154,27 +154,28 @@ that touches browser files should be a signed background process, not the termin
    and the CLI free forever, and make the app the paid convenience — that is the promise
    the MIT licence already makes.
 
-## What a browser cannot do, measured
+## Reading refused pages without interrupting anyone
 
-Rendering refused pages in a browser we launch ourselves does not work as a
-background job on macOS, and it is worth writing down because it looks like it
-should:
+Some sites answer only a real window, and the first attempt at that was wrong in
+a way worth recording: a headed browser does read the page, but every way of
+hiding its window failed. Measured on macOS 27:
 
 | Attempt | Result |
 | --- | --- |
 | `--headless=new`, with WebGL, with `navigator.webdriver` false | block page |
+| the same, plus geometry, screen, plugins and WebGL patched | block page — the signal is below JavaScript |
 | `--window-position=-12000,-12000` | ignored; the window opens at 0,33 |
-| `Browser.setWindowBounds` to -12000 | clamped to -1160, still partly on screen |
-| `open -gj` (launch hidden, no foreground) | app still becomes frontmost |
-| `--start-minimized` | no change |
-| `--no-startup-window` | no tab can be created over CDP |
+| `Browser.setWindowBounds` to -12000 | clamped to -1160, and rendering stopped |
+| `open -gj`, `--start-minimized` | the app still becomes frontmost |
 
-A headed, off-screen window *does* get the article every time — the window is the
-signal those sites look for, not the GPU and not the flag — but any GUI
-activation steals focus from whatever the user is doing, and none of the launch
-flags prevent it.
+What works is not hiding the window but never showing it:
 
-So the only muted route is driving the browser the user already has, through an
-extension, where the work is a background tab rather than a new application:
-surf-cli, or anomalyco/browse. Both are an external tool the user installs and
-switches on, and neither belongs in the default path.
+| Step | Effect |
+| --- | --- |
+| start the browser with `--no-startup-window` | no window, no activation, focus unmoved |
+| create the tab with `Target.createTarget({ background: true, newWindow: true })` | a real window, created behind, never brought forward |
+| read `innerText`, falling back to `textContent` | a body of two characters is a shell, so a short body never counts as settled |
+
+Result: the full article, `visibility: "visible"`, `hasFocus: false`, and the
+frontmost application unchanged before and after. That last row is the whole
+requirement: the site needs a window, the reader must not be given one.

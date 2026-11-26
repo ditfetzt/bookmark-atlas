@@ -91,7 +91,8 @@ function renderStatusText(data: {
     data.fetchState
       .filter((row) => statuses.includes(row.status))
       .reduce((total, row) => total + row.count, 0);
-  const read = of(["available", "archived", "unchanged"]);
+  // "rendered" is a page read through a browser; read all the same.
+  const read = of(["available", "archived", "unchanged", "rendered"]);
   const failed = of(["failed"]);
   const nothing = of(["empty"]);
   const waiting = data.counts.webPagesPending;
@@ -385,7 +386,7 @@ Usage:
   bookmark-atlas browsers
   bookmark-atlas browsers --enable NAME,NAME | --enable all | --enable none
   bookmark-atlas enrich github-readmes [--limit N] [--concurrency N] [--refresh]
-  bookmark-atlas enrich web-pages [--limit N] [--concurrency N] [--refresh] [--failed]
+  bookmark-atlas enrich web-pages [--limit N] [--concurrency N] [--refresh] [--failed] [--render]
   bookmark-atlas enrich x-posts
   bookmark-atlas import x-json <file> [--account NAME] [--reconcile]
   bookmark-atlas collect x [--account NAME] [--full] [--fast] [--keep-export]
@@ -715,6 +716,7 @@ async function main(): Promise<void> {
             concurrency,
             refresh: args.includes("--refresh"),
             failedOnly: args.includes("--failed"),
+            render: args.includes("--render"),
             ...(cookies ? { cookiesFrom: cookies } : {}),
           }),
         (result) =>
