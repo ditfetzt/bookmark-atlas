@@ -107,8 +107,29 @@ export function clip(text: string, limit: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (flat.length <= limit) return flat;
   const cut = flat.slice(0, limit);
+  // Break on the last word boundary unless there is none: half a word reads
+  // worse than a few lost characters.
   const space = cut.lastIndexOf(" ");
-  return `${(space > limit * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+  return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/** Break text onto lines that fit, on word boundaries. For reasons, never for layout. */
+export function wrapText(text: string, limit: number): string[] {
+  const words = text.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    if (current === "") {
+      current = word;
+    } else if (visibleLength(current) + 1 + visibleLength(word) <= limit) {
+      current += ` ${word}`;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current !== "") lines.push(current);
+  return lines;
 }
 
 /** Length without colour codes, so alignment survives the paint. */

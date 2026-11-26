@@ -12,7 +12,7 @@ import { atlasConfigPath, readConfig, writeConfig } from "./config.ts";
 import { startXCaptureServer } from "./receiver.ts";
 import { startMcpServer } from "./mcp.ts";
 import { explainFailure } from "./explain.ts";
-import { accent, ago, bad, bar, bold, clip, dim, fields, good, heading, hyperlink, hyperlinksEnabled, isInteractive, linkLabel, plural, rule, warn } from "./output.ts";
+import { accent, ago, bad, bar, bold, clip, dim, fields, good, heading, hyperlink, hyperlinksEnabled, isInteractive, linkLabel, plural, rule, warn, wrapText } from "./output.ts";
 import { runSetup, type SetupStep } from "./setup.ts";
 import { disableSchedule, enableSchedule, scheduleLogPath, schedulePlistPath, scheduleState } from "./schedule.ts";
 
@@ -169,6 +169,7 @@ function renderBrowsersText(data: {
   const worth = new Map(data.contributions.map((row) => [row.provider, row]));
   const providers = [...new Set(data.sources.map((source) => source.provider))].sort();
   const rows: Array<[string, string]> = [];
+  const problems: Array<{ provider: string; message: string }> = [];
 
   for (const provider of providers) {
     const sources = data.sources.filter((source) => source.provider === provider);
@@ -179,14 +180,24 @@ function renderBrowsersText(data: {
     const pages = value ? `${value.pages} pages` : "";
     const unique = value && value.unique > 0 ? `+${value.unique} only here` : "";
     const problem = sources.find((source) => source.error)?.error;
+    if (problem) problems.push({ provider, message: problem });
+    // The reason goes below the table, wrapped to fit. A row is the wrong place
+    // for an explanation, and cutting one off is worse than not showing it.
     const detail = problem
-      ? bad(clip(problem, Math.max(30, (process.stdout.columns ?? 100) - 30)))
+      ? bad("could not be read")
       : [pages, unique].filter(Boolean).join(dim("  ·  "));
     rows.push([`${on} ${provider}`, detail]);
   }
 
   const out = [heading("Browsers", data.enabled === "all" ? "all installed" : data.enabled.join(", ")), rule()];
   out.push(...fields(rows, 2));
+  for (const problem of problems) {
+    out.push("");
+    out.push(`  ${bad("!")} ${bold(problem.provider)}`);
+    for (const line of wrapText(problem.message, Math.max(40, (process.stdout.columns ?? 100) - 6))) {
+      out.push(`    ${line}`);
+    }
+  }
   out.push("");
   out.push(dim("  switch with   atlas browsers --enable brave,safari   (all, none, or a list)"));
   out.push(dim(`  ${data.config}`));

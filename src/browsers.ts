@@ -11,7 +11,7 @@ import {
   rmSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { atlasDataDir, refreshResourceFts, type AtlasDatabase } from "./db.ts";
 import { helperCopy } from "./helper.ts";
@@ -268,8 +268,8 @@ const TRACKING_PARAMS = /^(utm_|fbclid$|gclid$|dclid$|msclkid$|mc_eid$|igshid$|r
  * to do about it.
  */
 const BLOCKED_BY_MACOS =
-  "macOS is blocking access to this browser's bookmarks. Grant Full Disk Access to Bookmark Atlas " +
-  "Helper in System Settings > Privacy & Security, or to your terminal if the helper is not installed.";
+  "macOS is blocking access to this browser's bookmarks. Allow Bookmark Atlas Helper in " +
+  "System Settings > Privacy & Security > Full Disk Access.";
 
 /**
  * Ask the helper for a copy of a file this process is not allowed to open.
@@ -277,7 +277,7 @@ const BLOCKED_BY_MACOS =
  * every hour, and a leaked copy of every blocked browser adds up.
  */
 function copyViaHelper(file: string): string | null {
-  const destination = join(atlasDataDir(), "helper-copy", "bookmarks.json");
+  const destination = join(atlasDataDir(), "helper-copy", basename(file));
   try {
     mkdirSync(dirname(destination), { recursive: true });
     rmSync(destination, { force: true });
@@ -285,6 +285,25 @@ function copyViaHelper(file: string): string | null {
     return existsSync(destination) ? destination : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Firefox keeps its bookmarks in SQLite, so the copy is three files, not one.
+ * The -wal and -shm sidecars carry the most recent writes; a browser that never
+ * used them has none, and a failed copy of one is not a failure.
+ */
+function readableFirefoxCopy(file: string): string {
+  try {
+    closeSync(openSync(file, "r"));
+    return file;
+  } catch {
+    const directory = join(atlasDataDir(), "helper-copy", "firefox");
+    mkdirSync(directory, { recursive: true });
+    const target = join(directory, "places.sqlite");
+    if (!helperCopy(file, target)) throw new Error(BLOCKED_BY_MACOS);
+    for (const suffix of ["-wal", "-shm"]) helperCopy(`${file}${suffix}`, `${target}${suffix}`);
+    return target;
   }
 }
 
@@ -789,13 +808,16 @@ export function readFirefoxBookmarks(file: string): BrowserBookmark[] {
 export function readBrowserSource(source: BrowserSource): BrowserBookmark[] {
   switch (source.kind) {
     case "chromium":
-      // One JSON file, so a blocked read is answered by a helper copy. Safari's
-      // plist and Firefox's profile are handled by their own readers.
+      // Every kind is read from a path this process is allowed to open: either the
+      // browser's own file, or a copy the helper was allowed to make. Safari's
+      // plutil and Firefox's SQLite copy both run here, so handing them the
+      // browser's file directly is what left them blocked while the helper sat
+      // there with permission it was never asked to use.
       return readChromiumBookmarks(readableCopy(source.path));
     case "safari":
-      return readSafariBookmarks(source.path);
+      return readSafariBookmarks(readableCopy(source.path));
     case "firefox":
-      return readFirefoxBookmarks(source.path);
+      return readFirefoxBookmarks(readableFirefoxCopy(source.path));
   }
 }
 
