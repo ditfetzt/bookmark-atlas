@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 
-import { classifyDeath, pruneBrowsers, readChromiumTree, removeChromiumBookmarks } from "../src/browserprune.ts";
+import {
+  backupBrowserFile,
+  classifyDeath,
+  pruneBrowsers,
+  readChromiumTree,
+  removeChromiumBookmarks,
+} from "../src/browserprune.ts";
 import { openDatabase } from "../src/db.ts";
 
 // Deleting a bookmark from someone's browser is the one irreversible thing this
@@ -155,4 +161,17 @@ test("a wrong-signed JSON file is not written back", async () => {
   await assert.rejects(() => pruneBrowsers(db, { ...options(file), apply: true }));
   assert.equal(readFileSync(file, "utf8"), "{ half a file");
   db.close();
+});
+
+test("backups are bounded: the newest few are kept, the rest go", () => {
+  // An archive that grows forever is its own kind of damage, and the useful copy
+  // is always the last one.
+  for (let index = 0; index < 14; index += 1) {
+    const copy = join(dir, `Bookmarks-${index}`);
+    writeFileSync(copy, `{"roots":{}}`);
+    const backup = backupBrowserFile(copy);
+    assert.equal(statSync(backup).mode & 0o777, 0o600, "a backup is not world-readable");
+  }
+  const kept = readdirSync(join(dir, "data", "backups"));
+  assert.ok(kept.length <= 10, `kept ${kept.length} backups`);
 });

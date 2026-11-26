@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { atlasDataDir } from "./db.ts";
 
@@ -79,11 +79,13 @@ export function isIgnored(ignore: AtlasIgnore, url: string, folderPath: string[]
 
 export function writeConfig(config: AtlasConfig): void {
   const path = atlasConfigPath();
-  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   // "All" and "nothing ignored" are the absence of the key, so a default is
   // never written down.
   const body: Record<string, unknown> = {};
   if (config.browsers !== null) body.browsers = config.browsers;
   if (config.ignore.folders.length > 0 || config.ignore.urls.length > 0) body.ignore = config.ignore;
   writeFileSync(path, `${JSON.stringify(body, null, 2)}\n`);
+  // Folder names and addresses are still a map of someone's habits.
+  chmodSync(path, 0o600);
 }

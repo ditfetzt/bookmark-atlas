@@ -1,10 +1,13 @@
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { lookup } from "node:dns/promises";
@@ -137,13 +140,32 @@ function writeChromiumTree(file: string, tree: ChromiumTree): void {
   renameSync(temporary, file);
 }
 
-/** Keep the copy that was read, so a bad deletion is one file copy away from undone. */
-function backupBrowserFile(copy: string): string {
+/** How many browser-file backups to keep. Each is one browser's whole list. */
+const BACKUP_KEEP = 10;
+
+/**
+ * Keep the copy that was read, so a bad deletion is one file copy away from undone.
+ *
+ * Backups are pruned to the newest few: an archive that grows forever is its own
+ * kind of damage, and the useful one is always the last. They are written 0600
+ * because a bookmarks file is still a list of everywhere someone goes.
+ */
+export function backupBrowserFile(copy: string): string {
   const directory = join(atlasDataDir(), "backups");
-  mkdirSync(directory, { recursive: true });
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const backup = join(directory, `${stamp}-${basename(copy)}`);
   copyFileSync(copy, backup);
+  chmodSync(backup, 0o600);
+
+  const stampPattern = /^\d{4}-\d{2}-\d{2}T[\d-]+Z-.*$/;
+  const existing = readdirSync(directory)
+    .filter((name) => stampPattern.test(name))
+    .sort()
+    .reverse();
+  for (const stale of existing.slice(BACKUP_KEEP)) {
+    rmSync(join(directory, stale), { force: true });
+  }
   return backup;
 }
 

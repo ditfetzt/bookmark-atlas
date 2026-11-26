@@ -154,8 +154,19 @@ export async function openRenderer(options: { timeoutMs?: number } = {}): Promis
       // A desktop-sized window, so pages see an ordinary viewport. It opens
       // behind whatever is in front and is never brought forward.
       "--window-size=1200,800",
-      `--user-data-dir=${profile}`,
+      // Bound to loopback explicitly rather than by relying on a default: this is
+      // the one door the renderer opens, and it must not be reachable from another
+      // machine if a default ever changes.
+      //
+      // A pipe would be better — no door at all — but Chromium's pipe mode is
+      // itself detectable: measured back to back on the same page, the port gives
+      // the 14,000-character article and the pipe gives the block page. Since a
+      // port is the price of the feature working, it stays bound to 127.0.0.1,
+      // lives only for one batch, and carries session cookies only when the
+      // reader asked for --cookies.
+      "--remote-debugging-address=127.0.0.1",
       `--remote-debugging-port=${port}`,
+      `--user-data-dir=${profile}`,
     ],
     { stdio: "ignore" },
   );
