@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -105,4 +105,17 @@ test("opening a database from before the embedding removal drops its tables", ()
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the database and its directory are readable only by their user", () => {
+  // Everything the reader ever visited ends up in this one file, so the default
+  // umask is the wrong answer. A shared machine would otherwise expose it all.
+  const dir = join(mkdtempSync(join(tmpdir(), "atlas-modes-")), "nested", "data");
+  const db = openDatabase(join(dir, "bookmarks.db"));
+  db.close();
+  const dirMode = statSync(dir).mode & 0o777;
+  const fileMode = statSync(join(dir, "bookmarks.db")).mode & 0o777;
+  assert.equal(dirMode, 0o700, `directory mode ${dirMode.toString(8)}`);
+  assert.equal(fileMode, 0o600, `database mode ${fileMode.toString(8)}`);
+  rmSync(dirname(dirname(dir)), { recursive: true, force: true });
 });

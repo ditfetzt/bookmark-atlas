@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { atlasDataDir } from "./db.ts";
@@ -65,7 +65,18 @@ function helperRun(command: "copy" | "list" | "put", args: string[]): HelperResu
 
 /** Copy one file through the helper. Returns false when it could not be read. */
 export function helperCopy(source: string, destination: string): boolean {
-  return helperRun("copy", [source, destination]).ok;
+  const ok = helperRun("copy", [source, destination]).ok;
+  if (ok) {
+    // What comes out of a browser profile is a cookies store or a bookmark list;
+    // neither belongs to anyone but the person it was copied for.
+    try {
+      chmodSync(destination, 0o600);
+    } catch {
+      // A copy this cannot tighten is a copy the caller still needs; the data
+      // directory itself is 0700, so it is not reachable by others anyway.
+    }
+  }
+  return ok;
 }
 
 /**

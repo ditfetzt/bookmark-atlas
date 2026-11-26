@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,10 +8,23 @@ export type AtlasDatabase = DatabaseSync;
 export function openDatabase(path: string): AtlasDatabase {
   const absolutePath = path === ":memory:" ? path : resolve(path);
   if (absolutePath !== ":memory:") {
-    mkdirSync(dirname(absolutePath), { recursive: true });
+    mkdirSync(dirname(absolutePath), { recursive: true, mode: 0o700 });
   }
 
   const db = new DatabaseSync(absolutePath);
+  if (absolutePath !== ":memory:") {
+    // Every page the reader ever visited, in one file. The default umask makes
+    // that world-readable, which on a shared machine is the whole history.
+    chmodSync(absolutePath, 0o600);
+    for (const suffix of ["-wal", "-shm"]) {
+      try {
+        chmodSync(`${absolutePath}${suffix}`, 0o600);
+      } catch {
+        // A journal file that does not exist yet is created on the next write,
+        // with the same mode as the database.
+      }
+    }
+  }
   db.exec("PRAGMA foreign_keys = ON");
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA busy_timeout = 5000");

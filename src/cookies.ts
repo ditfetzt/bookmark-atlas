@@ -108,10 +108,21 @@ export function loadCookieJar(browser: string): CookieLookup | null {
   if (!store || !password) return null;
 
   const staged = join(atlasDataDir(), "helper-copy", "Cookies");
-  mkdirSync(dirname(staged), { recursive: true });
+  mkdirSync(dirname(staged), { recursive: true, mode: 0o700 });
   rmSync(staged, { force: true });
   if (!helperCopy(store, staged)) return null;
 
+  // The copy holds live session cookies — it is the whole of the reader's logged-in
+  // life — so it exists for the length of this function and not a moment longer.
+  // Whatever happens below, including a parse that throws, the copy goes.
+  try {
+    return readCookieJar(staged, password);
+  } finally {
+    rmSync(staged, { force: true });
+  }
+}
+
+function readCookieJar(staged: string, password: string): CookieLookup | null {
   let db: DatabaseSync;
   try {
     db = new DatabaseSync(staged, { readOnly: true });
