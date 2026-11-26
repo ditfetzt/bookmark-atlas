@@ -10,6 +10,7 @@ import {
   enrichGitHubReadmes,
   enrichWebPages,
   extractPage,
+  networkReason,
   pageImageUrl,
   readmeImageUrl,
 } from "../src/enrich.ts";
@@ -428,4 +429,16 @@ test("--refresh fetches a body again that the ETag would have skipped", async ()
   assert.equal(again.enriched, 1, "the body is read again rather than answered with a 304");
   assert.equal(conditional, 0, "--refresh sends no If-None-Match at all");
   db.close();
+});
+
+test("a failed fetch keeps the reason Node hid in its cause", () => {
+  // The recorded message used to be "fetch failed" and nothing else, which hid
+  // whether a host was dead, refused, or was never there.
+  const error = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("getaddrinfo ENOTFOUND nope.example"), { code: "ENOTFOUND" }),
+  });
+  assert.match(networkReason(error), /ENOTFOUND nope\.example/);
+  // Nothing to add means nothing is added.
+  assert.equal(networkReason(new Error("boom")), "boom");
+  assert.equal(networkReason("not an error"), "not an error");
 });

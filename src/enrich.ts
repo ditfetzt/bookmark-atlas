@@ -704,7 +704,7 @@ async function fetchPage(
       imageUrl: page.imageUrl,
     };
   } catch (error) {
-    return { kind: "failed", detail: error instanceof Error ? error.message : String(error) };
+    return { kind: "failed", detail: networkReason(error) };
   }
 }
 
@@ -833,8 +833,7 @@ async function enrichWebPage(
       db.exec("COMMIT");
     } catch (error) {
       db.exec("ROLLBACK");
-      const message = error instanceof Error ? error.message : String(error);
-      saveFetchState(db, target, "web_page", { status: "failed", error: message });
+      saveFetchState(db, target, "web_page", { status: "failed", error: networkReason(error) });
       return "failed";
     }
     // After the commit: the image is another network round trip, and a write
@@ -853,6 +852,18 @@ async function enrichWebPage(
  * once, so a run of 25 costs 25 fetches and the next run continues where this
  * one stopped instead of retrying its failures forever.
  */
+/** Node hides the reason a fetch failed in `cause`, and the reason is the part
+ * that tells a dead host from a busy one. */
+export function networkReason(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const cause = (error as { cause?: unknown }).cause;
+  const detail =
+    cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+  return detail.length > 0 && !error.message.includes(detail)
+    ? `${error.message}: ${detail}`
+    : error.message;
+}
+
 export async function enrichWebPages(
   db: AtlasDatabase,
   options: EnrichOptions = {},
