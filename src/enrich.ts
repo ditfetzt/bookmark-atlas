@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atlasDataDir, refreshResourceFts, type AtlasDatabase } from "./db.ts";
 import { loadCookieJar, type CookieLookup } from "./cookies.ts";
+import { openRenderer, type Renderer } from "./render.ts";
 import { resolveGitHubToken } from "./github.ts";
 
 type RepositoryTarget = {
@@ -19,6 +20,15 @@ export type EnrichOptions = {
   token?: string;
   /** Per-request timeout, used by the web page fetcher. */
   timeoutMs?: number;
+  /**
+   * Render refused pages in a browser with its window parked off-screen.
+   *
+   * Some sites answer nothing but a block page to anything that is not a real
+   * window, and no headless configuration gets past them. This is slow and
+   * heavy, so it is opt-in and only used for the pages a plain fetch could not
+   * read.
+   */
+  render?: boolean;
   /**
    * Borrow the session cookies of this browser when fetching pages.
    *
@@ -734,6 +744,7 @@ async function enrichWebPage(
   timeoutMs: number,
   refresh: boolean,
   jar: CookieLookup | null,
+  renderer: Renderer | null,
 ): Promise<"enriched" | "unchanged" | "empty" | "failed"> {
   let sourceUrl = target.url;
   let etag = target.etag;
@@ -751,6 +762,20 @@ async function enrichWebPage(
       } else if (archived.kind === "failed") {
         result = { ...result, detail: `${result.detail}; archive: ${archived.detail}` };
       }
+    }
+  }
+
+  // Last resort, and the only thing that works on sites that refuse anything
+  // but a real window. A browser is expensive, so nothing reaches here that a
+  // plain fetch could read.
+  let rendered = false;
+  if ((result.kind === "failed" || result.kind === "too-thin") && renderer) {
+    const page = await renderer.render(target.url, { cookie: jar ? jar(target.url) : null });
+    const content = page ? [page.title, page.text].filter(Boolean).join("\n\n").trim() : "";
+    if (content.length >= MIN_USEFUL_CHARS) {
+      result = { kind: "ok", content, etag: null, imageUrl: null };
+      sourceUrl = target.url;
+      rendered = true;
     }
   }
 
@@ -800,7 +825,7 @@ async function enrichWebPage(
       }
       saveFetchState(db, target, "web_page", {
         etag,
-        status: sourceUrl === target.url ? "available" : "archived",
+        status: rendered ? "rendered" : sourceUrl === target.url ? "available" : "archived",
         success: true,
       });
       refreshResourceFts(db, target.resourceId);
@@ -840,6 +865,9 @@ export async function enrichWebPages(
   // Loaded once: the store is copied through the helper, which costs a process
   // launch, and every page in the batch reads from the same map.
   const jar = options.cookiesFrom ? loadCookieJar(options.cookiesFrom) : null;
+  // One browser for the whole batch, started only when asked for, and closed
+  // even if a page throws: a stray browser would outlive the command.
+  const renderer = options.render ? await openRenderer({ timeoutMs }) : null;
   const maxBytes = 2 * 1024 * 1024;
   const outcomes: Array<"enriched" | "unchanged" | "empty" | "failed"> = [];
   let next = 0;
@@ -849,10 +877,14 @@ export async function enrichWebPages(
       const target = selected[next];
       next += 1;
       if (!target) break;
-      outcomes.push(await enrichWebPage(db, target, fetchImpl, maxBytes, timeoutMs, refresh, jar));
+      outcomes.push(await enrichWebPage(db, target, fetchImpl, maxBytes, timeoutMs, refresh, jar, renderer));
     }
   }
-  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  try {
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  } finally {
+    renderer?.close();
+  }
 
   return {
     selected: selected.length,
