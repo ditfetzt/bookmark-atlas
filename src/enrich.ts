@@ -29,6 +29,8 @@ export type EnrichOptions = {
    * read.
    */
   render?: boolean;
+  /** Re-try only the pages whose earlier fetch failed. */
+  failedOnly?: boolean;
   /**
    * Borrow the session cookies of this browser when fetching pages.
    *
@@ -582,7 +584,7 @@ export type WebPageEnrichResult = {
   failed: number;
 };
 
-function webPageTargets(db: AtlasDatabase, limit: number): WebPageTarget[] {
+function webPageTargets(db: AtlasDatabase, limit: number, failedOnly = false): WebPageTarget[] {
   // Ordered by when each was last looked at, so a batch makes progress. A page
   // that failed records no success, and ordering on success would put the same
   // failures at the front of every batch.
@@ -593,13 +595,16 @@ function webPageTargets(db: AtlasDatabase, limit: number): WebPageTarget[] {
     LEFT JOIN resource_fetch_state f
       ON f.resource_id = r.id AND f.kind = 'web_page'
     WHERE r.resource_type = 'web_page'
+      -- Parameterised rather than interpolated: the flag is a number, and the
+      -- query stays one string for the planner to cache.
+      AND (? = 0 OR f.status = 'failed')
     GROUP BY r.id
     ORDER BY
       CASE WHEN f.last_checked_at IS NULL THEN 0 ELSE 1 END,
       f.last_checked_at ASC,
       MAX(s.saved_at) DESC
     LIMIT ?
-  `).all(limit) as WebPageTarget[];
+  `).all(failedOnly ? 1 : 0, limit) as WebPageTarget[];
 }
 
 /**
@@ -860,7 +865,7 @@ export async function enrichWebPages(
   const concurrency = Math.max(1, Math.min(options.concurrency ?? 4, 8));
   const timeoutMs = options.timeoutMs ?? 15_000;
   const refresh = options.refresh === true;
-  const selected = webPageTargets(db, limit);
+  const selected = webPageTargets(db, limit, options.failedOnly === true);
   const fetchImpl = options.fetchImpl ?? fetch;
   // Loaded once: the store is copied through the helper, which costs a process
   // launch, and every page in the batch reads from the same map.

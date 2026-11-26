@@ -386,7 +386,7 @@ Usage:
   bookmark-atlas browsers
   bookmark-atlas browsers --enable NAME,NAME | --enable all | --enable none
   bookmark-atlas enrich github-readmes [--limit N] [--concurrency N] [--refresh]
-  bookmark-atlas enrich web-pages [--limit N] [--concurrency N] [--refresh] [--render] [--cookies BROWSER]
+  bookmark-atlas enrich web-pages [--limit N] [--concurrency N] [--refresh] [--render] [--failed]
   bookmark-atlas enrich x-posts
   bookmark-atlas import x-json <file> [--account NAME] [--reconcile]
   bookmark-atlas collect x [--account NAME] [--full] [--fast] [--keep-export]
@@ -716,6 +716,7 @@ async function main(): Promise<void> {
             concurrency,
             refresh: args.includes("--refresh"),
             render: args.includes("--render"),
+            failedOnly: args.includes("--failed"),
             ...(cookies ? { cookiesFrom: cookies } : {}),
           }),
         (result) =>
