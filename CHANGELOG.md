@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **A background sync, off unless you switch it on.** `atlas schedule on` registers a LaunchAgent that runs a full update every hour, with its output in a log you can read; `atlas schedule off` removes it and leaves nothing behind. The engine is still a database and a CLI that work with none of this — the rule was that nothing runs behind your back. It calls `atlas sync all`, the same pass `setup` makes, so the scheduler never needs to know which four commands an update is made of.
 - **`bookmark-atlas setup`**, one command for a first run: stars, browser bookmarks, READMEs and page text, in the order that makes the next step possible, with one line per step. A step that fails does not stop the rest — a missing X tool should not cost you your GitHub stars.
 - **`status` reads like a sentence**: what is saved by source, how much text was read and what still needs it, and when each source last changed. The old JSON is behind `--json`.
 - **`--help` opens with the two commands a beginner needs** instead of a list of fifteen.

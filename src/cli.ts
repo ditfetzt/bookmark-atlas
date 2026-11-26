@@ -13,7 +13,8 @@ import { startXCaptureServer } from "./receiver.ts";
 import { startMcpServer } from "./mcp.ts";
 import { explainFailure } from "./explain.ts";
 import { accent, ago, bad, bar, bold, clip, dim, fields, good, heading, hyperlink, hyperlinksEnabled, isInteractive, linkLabel, plural, rule, warn } from "./output.ts";
-import { runSetup } from "./setup.ts";
+import { runSetup, type SetupStep } from "./setup.ts";
+import { disableSchedule, enableSchedule, scheduleLogPath, schedulePlistPath, scheduleState } from "./schedule.ts";
 
 function optionValue(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -253,6 +254,26 @@ function renderCountsText(label: string, entries: Array<[number, string]>): stri
   return [heading(label), rule(), "", `  ${parts.join(dim("  ·  "))}`].join("\n");
 }
 
+/** The shape `setup` and `sync all` share: one line per step, then what to do next. */
+function renderStepsText(title: string, steps: SetupStep[], right?: string): string {
+  const width = Math.max(...steps.map((step) => step.label.length));
+  const failed = steps.filter((step) => !step.ok).length;
+  const out = [heading(title, right), rule()];
+  for (const step of steps) {
+    const mark = step.ok ? good("✓") : bad("!");
+    out.push(`  ${mark} ${bold(step.label.padEnd(width))}   ${step.ok ? step.detail : bad(step.detail)}`);
+  }
+  out.push("");
+  out.push(
+    dim(
+      failed === 0
+        ? "  Done. Run  atlas status  to see what is saved."
+        : `  ${plural(failed, "step")} could not finish. Run  atlas status  to see what did.`,
+    ),
+  );
+  return out.join("\n");
+}
+
 function printHelp(): void {
   console.log(`Bookmark Atlas — everything you saved, in one searchable place
 
@@ -269,6 +290,8 @@ Where am I?
 
 Usage:
   bookmark-atlas setup [--limit N]
+  bookmark-atlas sync all              everything, in one pass (what the scheduler runs)
+  bookmark-atlas schedule [on|off]     background sync: off unless you switch it on
   bookmark-atlas sync github [--limit N] [--account NAME]
   bookmark-atlas sync browsers [--browser NAME] [--profile NAME] [--limit N]
   bookmark-atlas browsers
@@ -639,6 +662,55 @@ async function main(): Promise<void> {
       return;
     }
 
+    if (command === "sync" && args[1] === "all") {
+      // The same pass `setup` makes, for the scheduler to call without needing to
+      // know which four commands a full update is made of.
+      console.log(renderStepsText("Sync", await runSetup(db)));
+      return;
+    }
+
+    if (command === "schedule") {
+      const action = args[1] ?? "status";
+      if (action === "on") {
+        const plist = enableSchedule({ node: process.execPath, cli: process.argv[1] ?? "atlas" });
+        console.log(
+          [
+            `  ${good("✓")} ${bold("Background sync is on")} — every hour, in the background.`,
+            "",
+            dim(`  job    ${plist}`),
+            dim(`  log    ${scheduleLogPath()}`),
+            dim("  turn it off with  atlas schedule off"),
+          ].join("\n"),
+        );
+        return;
+      }
+      if (action === "off") {
+        const existed = disableSchedule();
+        console.log(
+          existed
+            ? `  ${good("✓")} Background sync is off. Nothing else changed.`
+            : `  Background sync was already off.`,
+        );
+        return;
+      }
+      if (action !== "status") throw new Error("schedule takes on, off, or status");
+      const state = scheduleState();
+      const out = [heading("Schedule"), rule(), ""];
+      out.push(
+        state.enabled
+          ? `  ${good("✓")} ${bold("on")} — every hour, in the background`
+          : `  ${dim("off")} — nothing runs unless you ask`,
+      );
+      out.push("");
+      out.push(...fields([["job", schedulePlistPath()], ["log", state.logPath]], 2));
+      if (!state.enabled) {
+        out.push("");
+        out.push(dim("  turn it on with  atlas schedule on"));
+      }
+      console.log(out.join("\n"));
+      return;
+    }
+
     if (command === "setup") {
       const rawLimit = optionValue(args, "--limit");
       const limit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
@@ -646,23 +718,7 @@ async function main(): Promise<void> {
         throw new Error("--limit must be a positive integer");
       }
       const steps = await runSetup(db, limit ? { limit } : {});
-      const width = Math.max(...steps.map((step) => step.label.length));
-      const failed = steps.filter((step) => !step.ok).length;
-      const out = [heading("Setup", "one line per step"), rule()];
-      for (const step of steps) {
-        const mark = step.ok ? good("✓") : bad("!");
-        const detail = step.ok ? step.detail : bad(step.detail);
-        out.push(`  ${mark} ${bold(step.label.padEnd(width))}   ${detail}`);
-      }
-      out.push("");
-      out.push(
-        dim(
-          failed === 0
-            ? "  Done. Run  atlas status  to see what is saved."
-            : `  ${failed} step${failed === 1 ? "" : "s"} could not finish. Run  atlas status  to see what did.`,
-        ),
-      );
-      console.log(out.join("\n"));
+      console.log(renderStepsText("Setup", steps, "one line per step"));
       return;
     }
 
