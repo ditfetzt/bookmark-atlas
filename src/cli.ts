@@ -12,7 +12,7 @@ import { atlasConfigPath, readConfig, writeConfig } from "./config.ts";
 import { startXCaptureServer } from "./receiver.ts";
 import { startMcpServer } from "./mcp.ts";
 import { explainFailure } from "./explain.ts";
-import { ago, bad, bar, bold, clip, dim, fields, good, heading, hyperlink, hyperlinksEnabled, isInteractive, linkLabel, plural, rule, warn } from "./output.ts";
+import { accent, ago, bad, bar, bold, clip, dim, fields, good, heading, hyperlink, hyperlinksEnabled, isInteractive, linkLabel, plural, rule, warn } from "./output.ts";
 import { runSetup } from "./setup.ts";
 
 function optionValue(args: string[], name: string): string | undefined {
@@ -152,6 +152,107 @@ function renderSearchText(query: string, hits: SearchResult[]): string {
   return out.join("\n");
 }
 
+/** `browsers`: what was found, what each one is worth, and what could not be read. */
+function renderBrowsersText(data: {
+  config: string;
+  enabled: string[] | "all";
+  sources: Array<{
+    provider: string;
+    profile: string;
+    installed: boolean;
+    enabled: boolean;
+    error?: string;
+  }>;
+  contributions: Array<{ provider: string; pages: number; unique: number }>;
+}): string {
+  const worth = new Map(data.contributions.map((row) => [row.provider, row]));
+  const providers = [...new Set(data.sources.map((source) => source.provider))].sort();
+  const rows: Array<[string, string]> = [];
+
+  for (const provider of providers) {
+    const sources = data.sources.filter((source) => source.provider === provider);
+    const first = sources[0];
+    if (!first) continue;
+    const on = sources.some((source) => source.enabled) ? "[x]" : "[ ]";
+    const value = worth.get(provider);
+    const pages = value ? `${value.pages} pages` : "";
+    const unique = value && value.unique > 0 ? `+${value.unique} only here` : "";
+    const problem = sources.find((source) => source.error)?.error;
+    const detail = problem
+      ? bad(clip(problem, Math.max(30, (process.stdout.columns ?? 100) - 30)))
+      : [pages, unique].filter(Boolean).join(dim("  ·  "));
+    rows.push([`${on} ${provider}`, detail]);
+  }
+
+  const out = [heading("Browsers", data.enabled === "all" ? "all installed" : data.enabled.join(", ")), rule()];
+  out.push(...fields(rows, 2));
+  out.push("");
+  out.push(dim("  switch with   atlas browsers --enable brave,safari   (all, none, or a list)"));
+  out.push(dim(`  ${data.config}`));
+  return out.join("\n");
+}
+
+/** `recall`: the same shape as a search hit, plus why it was ranked here. */
+function renderRecallText(focus: string, hits: Array<SearchResult & { whyMatched: string[]; passage: string | null }>): string {
+  if (hits.length === 0) {
+    return [`  Nothing in your collection fits that.`, "", dim("  Try fewer words, or save something first.")].join("\n");
+  }
+  const out = [heading("Suggestions", `${plural(hits.length, "match", "matches")} for “${clip(focus, 40)}”`), rule()];
+  for (const [index, hit] of hits.entries()) {
+    out.push("");
+    out.push(`  ${dim(String(index + 1).padStart(2))}  ${bold(clip(hit.title, Math.max(40, (process.stdout.columns ?? 100) - 12)))}`);
+    const meta = [
+      hyperlinksEnabled ? hyperlink(linkLabel(hit.url), hit.url) : clip(hit.url, 58),
+      (hit.stars ?? 0) > 0 ? `${hit.stars} stars` : "",
+    ].filter(Boolean);
+    out.push(`      ${dim(meta.join("  ·  "))}`);
+    if (hit.whyMatched.length > 0) out.push(`      ${accent(clip(hit.whyMatched.join(" · "), 72))}`);
+    if (hit.passage) out.push(`      ${clip(hit.passage, Math.max(40, (process.stdout.columns ?? 100) - 10))}`);
+    out.push(`      ${dim(`atlas get ${hit.id}`)}`);
+  }
+  return out.join("\n");
+}
+
+/** `get`: one bookmark, as a card rather than a JSON object. */
+function renderResourceText(resource: Record<string, unknown>, withContent: boolean): string {
+  const out = [heading(String(resource.title ?? "Bookmark")), rule()];
+  const rows: Array<[string, string]> = [];
+  const url = String(resource.url ?? "");
+  rows.push(["link", hyperlinksEnabled ? hyperlink(linkLabel(url, 70), url) : url]);
+  if (resource.author) rows.push(["by", String(resource.author)]);
+  if (resource.savedAt) rows.push(["saved", ago(String(resource.savedAt))]);
+  if (resource.resourceType) rows.push(["kind", String(resource.resourceType)]);
+  if ((resource.stars as number | null) ?? 0) rows.push(["stars", String(resource.stars)]);
+  if (resource.language) rows.push(["language", String(resource.language)]);
+  if (resource.context) rows.push(["note", String(resource.context)]);
+  out.push(...fields(rows, 2));
+  const content = withContent ? String(resource.content ?? "").trim() : "";
+  if (content) {
+    out.push("");
+    out.push(...content.split("\n").map((line) => `  ${line}`));
+  } else if (!withContent) {
+    out.push("");
+    out.push(dim("  add --content to read what was saved"));
+  }
+  return out.join("\n");
+}
+
+/** `prune`: say what happened, and in a dry run say what would. */
+function renderPruneText(result: { pruned: number }, dryRun: boolean): string {
+  if (result.pruned === 0) return `  Nothing to prune — every bookmark still has a save.`;
+  return dryRun
+    ? `  Would delete ${plural(result.pruned, "bookmark")} that nothing saves any more.\n${dim("  Run again without --dry-run to delete them.")}`
+    : `  Deleted ${plural(result.pruned, "bookmark")} that nothing saved any more.`;
+}
+
+/** One line for a command whose whole result is a handful of numbers. */
+function renderCountsText(label: string, entries: Array<[number, string]>): string {
+  const parts = entries.map(([count, name]) =>
+    count === 0 ? dim(`${count} ${name}`) : `${bold(String(count))} ${name}`,
+  );
+  return [heading(label), rule(), "", `  ${parts.join(dim("  ·  "))}`].join("\n");
+}
+
 function printHelp(): void {
   console.log(`Bookmark Atlas — everything you saved, in one searchable place
 
@@ -214,7 +315,15 @@ async function main(): Promise<void> {
         fast: args.includes("--fast"),
         keepExport: args.includes("--keep-export"),
       });
-      console.log(JSON.stringify(result, null, 2));
+      console.log(
+        isInteractive && !args.includes("--json")
+          ? renderCountsText("X bookmarks", [
+              [result.imported, "new"],
+              [result.updated, "updated"],
+              [result.removed, "removed"],
+            ])
+          : JSON.stringify(result, null, 2),
+      );
       return;
     }
 
@@ -250,7 +359,15 @@ async function main(): Promise<void> {
         ...(account ? { account } : {}),
         ...(limit ? { limit } : {}),
       });
-      console.log(JSON.stringify(result, null, 2));
+      console.log(
+        isInteractive && !args.includes("--json")
+          ? renderCountsText("GitHub stars", [
+              [result.imported, "new"],
+              [result.updated, "updated"],
+              [result.removed, "removed"],
+            ])
+          : JSON.stringify(result, null, 2),
+      );
       return;
     }
 
@@ -267,7 +384,23 @@ async function main(): Promise<void> {
         ...(profile ? { profile } : {}),
         ...(limit ? { limit } : {}),
       });
-      console.log(JSON.stringify(result, null, 2));
+      if (!isInteractive || args.includes("--json")) {
+        console.log(JSON.stringify(result, null, 2));
+        return;
+      }
+      const failed = result.sources.filter((source) => source.error);
+      const out = [
+        renderCountsText("Browser bookmarks", [
+          [result.imported, "new"],
+          [result.updated, "updated"],
+          [result.removed, "removed"],
+          [result.skipped, "skipped"],
+        ]),
+      ];
+      for (const source of failed) {
+        out.push("", `  ${bad("!")} ${bold(source.provider)}  ${clip(source.error ?? "", 70)}`);
+      }
+      console.log(out.join("\n"));
       return;
     }
 
@@ -327,22 +460,22 @@ async function main(): Promise<void> {
           return { ...base, error: error instanceof Error ? error.message : String(error) };
         }
       });
+      const report = {
+        config: atlasConfigPath(),
+        // `configured` is null for "every installed browser", which reads as "all".
+        enabled: (configured ?? "all") as "all" | string[],
+        known,
+        found: sources.length,
+        // Per browser, not per profile: pages is what it holds and unique is what
+        // nothing else holds, so a browser with a thousand bookmarks and four
+        // unique pages reads as what it is.
+        contributions: browserContributions(pagesByProvider),
+        sources,
+      };
       console.log(
-        JSON.stringify(
-          {
-            config: atlasConfigPath(),
-            enabled: configured ?? "all",
-            known,
-            found: sources.length,
-            // Per browser, not per profile: pages is what it holds and unique is
-            // what nothing else holds, so a browser with a thousand bookmarks
-            // and four unique pages reads as what it is.
-            contributions: browserContributions(pagesByProvider),
-            sources,
-          },
-          null,
-          2,
-        ),
+        isInteractive && !args.includes("--json")
+          ? renderBrowsersText(report)
+          : JSON.stringify(report, null, 2),
       );
       return;
     }
@@ -374,17 +507,16 @@ async function main(): Promise<void> {
       if (!focus && !stage) throw new Error("recall found nothing to work with; pass a task description");
       const limit = Number.parseInt(optionValue(args, "--limit") ?? "5", 10);
       if (stage) process.stderr.write(`stage: branch=${stage.branch ?? "?"} · ${stage.commits.length} commits · ${stage.files.length} files\n`);
+      const hits = recall(db, {
+        task: focus,
+        ...(repoPath ? { repoPath } : {}),
+        ...(stage ? { stage: stage.description } : {}),
+        limit,
+      });
       console.log(
-        JSON.stringify(
-          recall(db, {
-            task: focus,
-            ...(repoPath ? { repoPath } : {}),
-            ...(stage ? { stage: stage.description } : {}),
-            limit,
-          }),
-          null,
-          2,
-        ),
+        isInteractive && !args.includes("--json")
+          ? renderRecallText(focus || stage?.description || "", hits)
+          : JSON.stringify(hits, null, 2),
       );
       return;
     }
@@ -426,12 +558,16 @@ async function main(): Promise<void> {
       if (!Number.isFinite(concurrency) || concurrency < 1) {
         throw new Error("--concurrency must be a positive integer");
       }
+      const pages = await enrichWebPages(db, { limit, concurrency, refresh: args.includes("--refresh") });
       console.log(
-        JSON.stringify(
-          await enrichWebPages(db, { limit, concurrency, refresh: args.includes("--refresh") }),
-          null,
-          2,
-        ),
+        isInteractive && !args.includes("--json")
+          ? renderCountsText("Page text", [
+              [pages.enriched, "read"],
+              [pages.unchanged, "unchanged"],
+              [pages.empty, "nothing to read"],
+              [pages.failed, "failed"],
+            ])
+          : JSON.stringify(pages, null, 2),
       );
       return;
     }
@@ -443,12 +579,16 @@ async function main(): Promise<void> {
       if (!Number.isFinite(concurrency) || concurrency < 1) {
         throw new Error("--concurrency must be a positive integer");
       }
+      const readmes = await enrichGitHubReadmes(db, { limit, concurrency, refresh: args.includes("--refresh") });
       console.log(
-        JSON.stringify(
-          await enrichGitHubReadmes(db, { limit, concurrency, refresh: args.includes("--refresh") }),
-          null,
-          2,
-        ),
+        isInteractive && !args.includes("--json")
+          ? renderCountsText("READMEs", [
+              [readmes.enriched, "read"],
+              [readmes.unchanged, "unchanged"],
+              [readmes.missing, "missing"],
+              [readmes.failed, "failed"],
+            ])
+          : JSON.stringify(readmes, null, 2),
       );
       return;
     }
@@ -458,7 +598,11 @@ async function main(): Promise<void> {
       if (!Number.isFinite(id) || id < 1) throw new Error("get requires a numeric resource id");
       const resource = getResource(db, id, args.includes("--content"));
       if (!resource) throw new Error(`resource ${id} not found`);
-      console.log(JSON.stringify(resource, null, 2));
+      console.log(
+        isInteractive && !args.includes("--json")
+          ? renderResourceText(resource, args.includes("--content"))
+          : JSON.stringify(resource, null, 2),
+      );
       return;
     }
 
@@ -485,7 +629,13 @@ async function main(): Promise<void> {
     }
 
     if (command === "prune") {
-      console.log(JSON.stringify(pruneOrphanResources(db, { dryRun: args.includes("--dry-run") }), null, 2));
+      const dryRun = args.includes("--dry-run");
+      const pruned = pruneOrphanResources(db, { dryRun });
+      console.log(
+        isInteractive && !args.includes("--json")
+          ? renderPruneText(pruned, dryRun)
+          : JSON.stringify(pruned, null, 2),
+      );
       return;
     }
 
