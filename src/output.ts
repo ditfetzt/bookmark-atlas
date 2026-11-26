@@ -17,19 +17,22 @@ const FORCED = process.env.FORCE_COLOR !== undefined && process.env.FORCE_COLOR 
 export const isInteractive = FORCED || (Boolean(process.stdout.isTTY) && process.env.TERM !== "dumb");
 
 /**
- * Clickable links (OSC 8). Most modern terminals render these without showing
- * the URL; one that does not renders the label alone, which is still useful.
+ * Clickable links (OSC 8).
+ *
+ * Deliberately not an allowlist. Every terminal that introduced such a list has
+ * had to keep adding to it — Ghostty, then Warp, then Rex — and each time links
+ * silently stopped working for whoever was on the newest one. The escape is
+ * designed to be ignored by terminals that do not know it, which leaves the
+ * visible text exactly as it would have been, so being wrong here costs nothing
+ * and being cautious is what actually breaks it.
+ *
  * Piped output never carries the escape, for the same reason as colour.
  */
-const HYPERLINKS = (() => {
+export const hyperlinksEnabled = (() => {
   const forced = process.env.FORCE_HYPERLINK;
   if (forced === "1") return true;
-  if (forced === "0" || NO_COLOR || !isInteractive) return false;
-  const program = (process.env.TERM_PROGRAM ?? "").toLowerCase();
-  if (["iterm.app", "ghostty", "wezterm", "vscode", "warpterminal", "kitty"].includes(program)) {
-    return true;
-  }
-  return /kitty|wezterm|ghostty/i.test(process.env.TERM ?? "");
+  if (forced === "0" || NO_COLOR) return false;
+  return isInteractive;
 })();
 
 const coloured = isInteractive && !NO_COLOR;
@@ -115,7 +118,7 @@ export function visibleLength(text: string): number {
 
 /** Make `text` open `url` when the terminal can, and read as plain text when it cannot. */
 export function hyperlink(text: string, url: string): string {
-  if (!HYPERLINKS) return text;
+  if (!hyperlinksEnabled) return text;
   return `\u001b]8;;${url}\u001b\\${text}\u001b]8;;\u001b\\`;
 }
 
