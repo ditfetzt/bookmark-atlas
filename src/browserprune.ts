@@ -271,7 +271,7 @@ export async function pruneBrowsers(
   let removed = 0;
   for (const deletion of deletions) {
     if (deletion.reason || !apply || deletion.candidates.length === 0) continue;
-    mkdirSync(scratch, { recursive: true });
+    mkdirSync(scratch, { recursive: true, mode: 0o700 });
     const stem = `${Date.now()}-${deletion.provider}`;
     const local = join(scratch, `${stem}.json`);
     const staged = join(scratch, `${stem}-out.json`);
@@ -280,21 +280,24 @@ export async function pruneBrowsers(
       deletion.reason = "the helper could not read the bookmarks file";
       continue;
     }
+    // Read it, keep it as the backup, and only then let the working copy go: a
+    // copy of a whole bookmark list is not something to leave lying about, but it
+    // is exactly what has to be kept until the replacement is written.
     const tree = readChromiumTree(local);
+    deletion.backup = backupBrowserFile(local);
+    rmSync(local, { force: true });
     const urls = new Set(deletion.candidates.map((entry) => canonicalBookmarkUrl(entry.url)));
     const gone = removeChromiumBookmarks(tree, urls);
     if (gone.length === 0) continue;
 
     writeChromiumTree(staged, tree);
     const put = storage.write(staged, deletion.file);
+    rmSync(staged, { force: true });
     if (!put.ok) {
       deletion.reason = put.message ?? "the helper could not write the bookmarks file";
       continue;
     }
 
-    // Backed up only after a successful write, so the backup always corresponds
-    // to the file that was replaced.
-    deletion.backup = backupBrowserFile(local);
     deletion.removed = gone;
     removed += gone.length;
 

@@ -60,7 +60,7 @@ bookmark-atlas search "local-first agents"
 - Node.js 24 or newer. The code uses the built-in `node:sqlite` with FTS5. The published package ships compiled JavaScript, because Node refuses to strip TypeScript types for files under `node_modules`; a checkout runs from source with no build.
 - GitHub CLI authenticated with `gh auth login`, or a `BOOKMARK_ATLAS_GITHUB_TOKEN`.
 - Optional: [TweetXVault](https://github.com/lhl/tweetxvault) on `PATH` for `collect x`, or [Ego Browser](https://lite.ego.app/) for `capture x`. Neither is installed for you, and neither is needed unless you use that command.
-- For Safari bookmarks: Full Disk Access for your terminal, granted in System Settings → Privacy & Security → Full Disk Access. macOS protects `~/Library/Safari`; without it `sync browsers` reports the error for Safari alone and the other browsers still work.
+- For Safari bookmarks: Full Disk Access for **Bookmark Atlas Helper**, granted in System Settings → Privacy & Security → Full Disk Access. macOS protects `~/Library/Safari`, and the helper asks for it in its own name so the terminal never needs it. Without it `sync browsers` reports the error for Safari alone and the other browsers still work.
 
 GitHub credentials resolve in this order: `BOOKMARK_ATLAS_GITHUB_TOKEN`, then `GH_TOKEN`, then `gh auth token`. Tokens are never written to the database or to logs.
 
@@ -110,7 +110,7 @@ A bookmark becomes a `web_page` resource with the same standing as a star or a p
 
 Re-running is safe: a second pass updates instead of re-importing. Delete a bookmark in your browser and the next sync marks it removed — nothing is deleted until you run `prune`, which takes `--dry-run`. A page that is both a starred repository and a bookmark resolves to a single resource, and tracking parameters are stripped so the same link saved in two browsers is one bookmark.
 
-**Safari needs Full Disk Access.** macOS protects `~/Library/Safari`, so grant your terminal access in System Settings → Privacy & Security → Full Disk Access. Without it, `sync browsers` reports the error for Safari and leaves those bookmarks untouched, rather than reading a blocked file as an empty one.
+**Safari needs Full Disk Access, and the helper asks for it.** macOS protects `~/Library/Safari`, so `Bookmark Atlas Helper` needs access in System Settings → Privacy & Security → Full Disk Access — not your terminal, which would hand the same permission to every program you run in it. Without the grant, `sync browsers` reports the error for Safari and leaves those bookmarks untouched, rather than reading a blocked file as an empty one.
 
 ### Choosing which browsers to import
 

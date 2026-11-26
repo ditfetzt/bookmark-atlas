@@ -279,7 +279,7 @@ const BLOCKED_BY_MACOS =
 function copyViaHelper(file: string): string | null {
   const destination = join(atlasDataDir(), "helper-copy", basename(file));
   try {
-    mkdirSync(dirname(destination), { recursive: true });
+    mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
     rmSync(destination, { force: true });
     if (!helperCopy(file, destination)) return null;
     return existsSync(destination) ? destination : null;
@@ -299,7 +299,7 @@ function readableFirefoxCopy(file: string): string {
     return file;
   } catch {
     const directory = join(atlasDataDir(), "helper-copy", "firefox");
-    mkdirSync(directory, { recursive: true });
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
     const target = join(directory, "places.sqlite");
     if (!helperCopy(file, target)) throw new Error(BLOCKED_BY_MACOS);
     for (const suffix of ["-wal", "-shm"]) helperCopy(`${file}${suffix}`, `${target}${suffix}`);

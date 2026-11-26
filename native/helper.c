@@ -25,11 +25,49 @@
  * comes back through the report file instead.
  */
 
+/*
+ * Where the helper is allowed to work.
+ *
+ * Without this, a process holding Full Disk Access on the user's behalf is an
+ * oracle: any program running as the user can launch this app and ask it to copy
+ * any protected file anywhere, which is exactly the permission nobody wants to
+ * hand out. So it reads only from the user's own Library and writes only into
+ * this app's data directory — the narrowest pair that still does the job.
+ */
+static const char *home_path(void) {
+    const char *home = getenv("HOME");
+    return home ? home : "";
+}
+
+static int starts_with(const char *path, const char *prefix) {
+    return prefix[0] != '\0' && strncmp(path, prefix, strlen(prefix)) == 0;
+}
+
+/** The one directory this helper may create files in. */
+static int is_data_path(const char *path) {
+    char root[PATH_MAX];
+    if (snprintf(root, sizeof root, "%s/Library/Application Support/bookmark-atlas/", home_path()) >=
+        (int)sizeof root)
+        return 0;
+    return starts_with(path, root);
+}
+
+/** Browser data always lives under the user's Library, and nothing else may be read. */
+static int is_library_path(const char *path) {
+    char root[PATH_MAX];
+    if (snprintf(root, sizeof root, "%s/Library/", home_path()) >= (int)sizeof root) return 0;
+    return starts_with(path, root);
+}
+
 static void fail(FILE *report, const char *what) {
     fprintf(report, "status error\nmessage %s: %s\n", what, strerror(errno));
 }
 
 static void do_copy(FILE *report, const char *source, const char *destination) {
+    if (!is_library_path(source) || !is_data_path(destination)) {
+        fprintf(report, "status error\nmessage refusing to copy outside the app's own folders\n");
+        return;
+    }
     FILE *in = fopen(source, "rb");
     if (!in) {
         fail(report, source);
@@ -94,6 +132,18 @@ static int is_chromium_bookmarks(const char *path) {
 }
 
 static void do_put(FILE *report, const char *source, const char *destination) {
+    if (!is_data_path(source)) {
+        fprintf(report, "status error\nmessage refusing to read outside the app's own folders\n");
+        return;
+    }
+    // A fence checked against the path as typed is a fence a ".." walks through,
+    // so the destination is resolved first and checked as the system sees it.
+    char resolved[PATH_MAX];
+    if (!realpath(destination, resolved)) {
+        fail(report, destination);
+        return;
+    }
+    destination = resolved;
     if (!is_chromium_bookmarks(destination)) {
         fprintf(report, "status error\nmessage refusing to write %s\n", destination);
         return;
@@ -170,6 +220,9 @@ int main(int argc, char **argv) {
     if (argc < 3) return 2;
     const char *report_path = argv[1];
     const char *command = argv[2];
+
+    // The caller names this file, so it must not be a way to create one elsewhere.
+    if (!is_data_path(report_path)) return 3;
 
     FILE *report = fopen(report_path, "w");
     if (!report) return 1;

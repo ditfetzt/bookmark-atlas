@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline";
+import { resolve } from "node:path";
 import type { AtlasDatabase } from "./db.ts";
 import { recall, relatedResources } from "./recall.ts";
 import { getResource, searchResources } from "./search.ts";
@@ -101,8 +102,14 @@ function callTool(db: AtlasDatabase, name: string, args: Record<string, unknown>
   if (name === "suggest_for_task") {
     const task = typeof args.task === "string" ? args.task.trim() : "";
     if (!task) throw new Error("task is required");
-    const repoPath =
-      typeof args.repo_path === "string" && args.repo_path.trim() ? args.repo_path.trim() : process.cwd();
+    const requested =
+      typeof args.repo_path === "string" && args.repo_path.trim() ? args.repo_path.trim() : "";
+    // Only the working directory this server was started in, and paths below it:
+    // the manifests are all it needs, and an absolute path from anywhere would
+    // make a read-only server answer "does this directory exist".
+    const base = process.cwd();
+    const resolved = requested ? resolve(base, requested) : base;
+    const repoPath = resolved === base || resolved.startsWith(`${base}/`) ? resolved : base;
     return { task, repoPath, results: recall(db, { task, repoPath, limit: positiveLimit(args.limit) }) };
   }
   if (name === "related_bookmarks") {

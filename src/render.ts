@@ -228,11 +228,29 @@ export async function openRenderer(options: { timeoutMs?: number } = {}): Promis
         await cdp.send("Page.enable", {}, session);
         if (renderOptions.cookie) {
           await cdp.send("Network.enable", {}, session);
-          await cdp.send(
-            "Network.setExtraHTTPHeaders",
-            { headers: { Cookie: renderOptions.cookie } },
-            session,
-          );
+          // Not setExtraHTTPHeaders: that applies to every request the tab makes,
+          // so a session for the bookmarked host would ride along to every CDN,
+          // analytics pixel and iframe on the page. Cookies are set for that host
+          // only, which is what a browser does.
+          const host = new URL(url).hostname;
+          for (const pair of renderOptions.cookie.split(";")) {
+            const [name, ...value] = pair.split("=");
+            if (!name) continue;
+            await cdp.send(
+              "Network.setCookie",
+              {
+                name: name.trim(),
+                value: value.join("=").trim(),
+                domain: host,
+                path: "/",
+                secure: url.startsWith("https:"),
+              },
+              session,
+            ).catch(() => {
+              // A cookie the browser will not accept is not a reason to stop: the
+              // page still loads, only without that one session.
+            });
+          }
         }
         await cdp.send("Page.navigate", { url }, session);
         await Promise.race([loaded, sleep(deadline)]);

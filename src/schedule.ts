@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { atlasDataDir } from "./db.ts";
@@ -110,7 +110,11 @@ function isScheduleEnabled(): boolean {
 export function enableSchedule(options: { node: string; cli: string }): string {
   const plist = schedulePlistPath();
   mkdirSync(dirname(plist), { recursive: true });
-  mkdirSync(dirname(scheduleLogPath()), { recursive: true });
+  const log = scheduleLogPath();
+  mkdirSync(dirname(log), { recursive: true, mode: 0o700 });
+  // The log records which sources failed and with what; it belongs to the reader
+  // alone, like the database it describes.
+  if (existsSync(log)) chmodSync(log, 0o600);
   writeFileSync(plist, renderPlist({ ...options, intervalSeconds: DEFAULT_INTERVAL_SECONDS }));
 
   // `bootstrap` is the current spelling; `load` is what older systems understand.

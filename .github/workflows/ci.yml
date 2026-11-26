@@ -35,6 +35,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # The one component holding Full Disk Access is C; it must at least build,
+      # with warnings as errors, on every push.
+      - run: cc -O2 -Wall -Wextra -Werror -o /tmp/helper-check native/helper.c
 
   package:
     name: package tarball
