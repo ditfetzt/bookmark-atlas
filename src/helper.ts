@@ -30,7 +30,7 @@ function sleep(milliseconds: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 }
 
-export function helperRun(command: "copy" | "list", args: string[]): HelperResult {
+export function helperRun(command: "copy" | "list" | "put", args: string[]): HelperResult {
   const app = helperAppPath();
   if (!existsSync(app)) return { ok: false, message: "helper not installed" };
 
@@ -66,4 +66,24 @@ export function helperRun(command: "copy" | "list", args: string[]): HelperResul
 /** Copy one file through the helper. Returns false when it could not be read. */
 export function helperCopy(source: string, destination: string): boolean {
   return helperRun("copy", [source, destination]).ok;
+}
+
+/**
+ * Copy one file into a browser profile through the helper, which is the only
+ * process here holding the permission to do it.
+ *
+ * The helper refuses anything that is not a Chromium bookmarks file, so a bug in
+ * the caller cannot turn it into a way to overwrite arbitrary files.
+ */
+export function helperPut(source: string, destination: string): { ok: boolean; message?: string } {
+  const result = helperRun("put", [source, destination]);
+  if (result.ok) return { ok: true };
+  if (/unknown command/i.test(result.message ?? "")) {
+    // An older helper answers this way: it can copy files out but not back in.
+    return {
+      ok: false,
+      message: "the helper is older than this version — run npm run build:helper, then grant it Full Disk Access again",
+    };
+  }
+  return { ok: false, message: result.message };
 }

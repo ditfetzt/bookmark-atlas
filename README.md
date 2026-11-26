@@ -136,6 +136,26 @@ The picker shows what each browser is *worth*, not how many bookmarks it holds:
 
 The choice lives in `config.json` beside the database. Switching a browser off **hides its bookmarks from search and recall**, because `tab` only filters what you see while search and recall rank everything. The saves are marked removed rather than deleted, so switching the browser back on restores them — `prune` is what actually deletes. A browser that is off is also not synced.
 
+### Deleting dead bookmarks from your browser
+
+`bookmark-atlas prune` forgets bookmarks on this side. To also delete them from the browser that holds them:
+
+```bash
+bookmark-atlas prune --browsers          # lists what would go, changes nothing
+bookmark-atlas prune --browsers --yes    # deletes them from the browser
+```
+
+Four conditions, all of them deliberate:
+
+- **Only dead pages.** A page a server answered `404` or `410` for, or one whose host no longer resolves — and for the second case the host is resolved again at that moment, so a wifi outage cannot delete anything. A `403` never qualifies: a site being a site may answer tomorrow.
+- **The browser must be closed.** It keeps bookmarks in memory and rewrites the file, so an edit under a running browser can vanish or leave the file half-written. The command refuses and says so.
+- **A backup comes first**, into `backups/` beside the database, named with a timestamp.
+- **Reporting is the default.** Nothing is written without `--yes`.
+
+On macOS a browser's profile is unreadable from a terminal, so both the read and the write go through the helper app — the same one that imports them. The helper refuses any path that is not a Chromium `Bookmarks` file inside a browser profile, so a bug here cannot overwrite anything else.
+
+**Chromium-family browsers only** (Brave, Chrome, Edge, Vivaldi, Opera). Safari and Firefox are read but not yet written; the command says so instead of pretending.
+
 ### Leaving some bookmarks alone
 
 Not every bookmark is worth fetching. Local development links, an admin page that only answers over a VPN, a folder of things kept for a project that ended — they are not pages this can read, and reporting them as failures every sync is noise.
