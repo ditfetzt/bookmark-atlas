@@ -153,3 +153,28 @@ that touches browser files should be a signed background process, not the termin
 3. **Does the paid app constrain the design now?** My recommendation: keep the engine
    and the CLI free forever, and make the app the paid convenience — that is the promise
    the MIT licence already makes.
+
+## What a browser cannot do, measured
+
+Rendering refused pages in a browser we launch ourselves does not work as a
+background job on macOS, and it is worth writing down because it looks like it
+should:
+
+| Attempt | Result |
+| --- | --- |
+| `--headless=new`, with WebGL, with `navigator.webdriver` false | block page |
+| `--window-position=-12000,-12000` | ignored; the window opens at 0,33 |
+| `Browser.setWindowBounds` to -12000 | clamped to -1160, still partly on screen |
+| `open -gj` (launch hidden, no foreground) | app still becomes frontmost |
+| `--start-minimized` | no change |
+| `--no-startup-window` | no tab can be created over CDP |
+
+A headed, off-screen window *does* get the article every time — the window is the
+signal those sites look for, not the GPU and not the flag — but any GUI
+activation steals focus from whatever the user is doing, and none of the launch
+flags prevent it.
+
+So the only muted route is driving the browser the user already has, through an
+extension, where the work is a background tab rather than a new application:
+surf-cli, or anomalyco/browse. Both are an external tool the user installs and
+switches on, and neither belongs in the default path.
