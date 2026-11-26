@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Long commands show their work.** A step that runs for a minute now spins with its name and a clock, then leaves a tick behind with the counts and how long it took — `✓ Page text — 1 read · 0 unchanged · 0 nothing to read · 0 failed  1.0s`. `setup`, `sync all`, `sync github`, `sync browsers`, `collect x` and both `enrich` commands all report this way, and the run closes with how long the whole thing took. Progress goes to stderr, so stdout stays exactly what the command was asked for, and a pipe or a log gets no spinner at all.
 - **A background sync, off unless you switch it on.** `atlas schedule on` registers a LaunchAgent that runs a full update every hour, with its output in a log you can read; `atlas schedule off` removes it and leaves nothing behind. The engine is still a database and a CLI that work with none of this — the rule was that nothing runs behind your back. It calls `atlas sync all`, the same pass `setup` makes, so the scheduler never needs to know which four commands an update is made of.
 - **`bookmark-atlas setup`**, one command for a first run: stars, browser bookmarks, READMEs and page text, in the order that makes the next step possible, with one line per step. A step that fails does not stop the rest — a missing X tool should not cost you your GitHub stars.
 - **`status` reads like a sentence**: what is saved by source, how much text was read and what still needs it, and when each source last changed. The old JSON is behind `--json`.

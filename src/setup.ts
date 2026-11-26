@@ -23,6 +23,9 @@ export type SetupOptions = {
   limit?: number;
   concurrency?: number;
   timeoutMs?: number;
+  /** Called as a step begins, and again when it ends, so a caller can show it live. */
+  onStart?: (label: string) => void;
+  onStep?: (step: SetupStep) => void;
 };
 
 const singular = (count: number, one: string, many: string): string =>
@@ -47,7 +50,10 @@ export async function runSetup(db: AtlasDatabase, options: SetupOptions = {}): P
   const steps: SetupStep[] = [];
 
   const attempt = async (label: string, work: () => Promise<string>): Promise<void> => {
-    steps.push(await runStep(label, work));
+    options.onStart?.(label);
+    const step = await runStep(label, work);
+    steps.push(step);
+    options.onStep?.(step);
   };
 
   await attempt("GitHub stars", async () => {

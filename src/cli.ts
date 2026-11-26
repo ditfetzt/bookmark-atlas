@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { atlasDataDir, databasePath, openDatabase, pruneOrphanResources, refreshResourceFts } from "./db.ts";
+import { atlasDataDir, databasePath, openDatabase, pruneOrphanResources, refreshResourceFts, type AtlasDatabase } from "./db.ts";
 import { syncGitHubStars } from "./github.ts";
 import { getResource, searchResources, type SearchResult } from "./search.ts";
 import { recall, relatedResources } from "./recall.ts";
@@ -11,9 +11,10 @@ import { BROWSER_PROVIDERS, browserContributions, discoverBrowserSources, distin
 import { atlasConfigPath, readConfig, writeConfig } from "./config.ts";
 import { startXCaptureServer } from "./receiver.ts";
 import { startMcpServer } from "./mcp.ts";
-import { explainFailure } from "./explain.ts";
+import { explainFailure, explanationTitle } from "./explain.ts";
 import { accent, ago, bad, bar, bold, clip, dim, fields, good, heading, hyperlink, hyperlinksEnabled, isInteractive, linkLabel, plural, rule, warn, wrapText } from "./output.ts";
 import { runSetup, type SetupStep } from "./setup.ts";
+import { createReporter } from "./progress.ts";
 import { disableSchedule, enableSchedule, scheduleLogPath, schedulePlistPath, scheduleState } from "./schedule.ts";
 
 function optionValue(args: string[], name: string): string | undefined {
@@ -265,6 +266,50 @@ function renderCountsText(label: string, entries: Array<[number, string]>): stri
   return [heading(label), rule(), "", `  ${parts.join(dim("  ·  "))}`].join("\n");
 }
 
+/**
+ * Run one long step behind a spinner. On a terminal the reader sees it working;
+ * in a pipe nothing is written to stdout and the command prints its summary.
+ */
+async function reported<T>(label: string, work: () => Promise<T>, detail: (result: T) => string): Promise<T> {
+  const report = createReporter();
+  report.start(label);
+  try {
+    const result = await work();
+    report.end(true, `${label} — ${detail(result)}`);
+    report.finish();
+    return result;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    report.end(false, `${label} — ${explanationTitle(message)}`);
+    report.finish();
+    throw error;
+  }
+}
+
+/**
+ * `setup` and `sync all`: steps reported live on a terminal, or as a block when
+ * the output is going into a log. Returns the text to print, which is empty when
+ * the reporter already printed it.
+ */
+async function reportSetup(db: AtlasDatabase, title: string, options: { limit?: number }): Promise<string> {
+  const report = createReporter();
+  const startedAt = Date.now();
+  const steps = await runSetup(db, {
+    ...options,
+    onStart: (label) => report.start(label),
+    onStep: (step) => report.end(step.ok, `${step.label} — ${step.detail}`),
+  });
+  if (!isInteractive) return renderStepsText(title, steps);
+  const failed = steps.filter((step) => !step.ok).length;
+  const took = `${((Date.now() - startedAt) / 1000).toFixed(1)}s`;
+  report.finish(
+    failed === 0
+      ? `  ${good("✓")} ${bold(title)} ${dim("finished in")} ${bold(took)}`
+      : `  ${bad("!")} ${bold(title)} ${dim(`${plural(failed, "step")} could not finish · ${took}`)}`,
+  );
+  return "";
+}
+
 /** The shape `setup` and `sync all` share: one line per step, then what to do next. */
 function renderStepsText(title: string, steps: SetupStep[], right?: string): string {
   const width = Math.max(...steps.map((step) => step.label.length));
@@ -343,12 +388,17 @@ async function main(): Promise<void> {
   try {
     if (command === "collect" && args[1] === "x") {
       const account = optionValue(args, "--account");
-      const result = collectXBookmarks(db, {
+      const result = await reported(
+        "X bookmarks",
+        async () => collectXBookmarks(db, {
         ...(account ? { account } : {}),
         full: args.includes("--full"),
         fast: args.includes("--fast"),
-        keepExport: args.includes("--keep-export"),
-      });
+          keepExport: args.includes("--keep-export"),
+        }),
+        (imported) => `${imported.imported} new · ${imported.updated} updated`,
+      );
+      if (isInteractive && !args.includes("--json")) return;
       console.log(
         isInteractive && !args.includes("--json")
           ? renderCountsText("X bookmarks", [
@@ -389,10 +439,17 @@ async function main(): Promise<void> {
         throw new Error("--limit must be a positive integer");
       }
       const account = optionValue(args, "--account");
-      const result = await syncGitHubStars(db, {
-        ...(account ? { account } : {}),
-        ...(limit ? { limit } : {}),
-      });
+      const result = await reported(
+        "GitHub stars",
+        () =>
+          syncGitHubStars(db, {
+            ...(account ? { account } : {}),
+            ...(limit ? { limit } : {}),
+          }),
+        (synced) =>
+          `${synced.imported} new · ${synced.updated} updated · ${synced.removed} removed`,
+      );
+      if (isInteractive && !args.includes("--json")) return;
       console.log(
         isInteractive && !args.includes("--json")
           ? renderCountsText("GitHub stars", [
@@ -413,13 +470,31 @@ async function main(): Promise<void> {
       }
       const provider = optionValue(args, "--browser");
       const profile = optionValue(args, "--profile");
-      const result = syncBrowserBookmarks(db, {
-        ...(provider ? { provider } : {}),
-        ...(profile ? { profile } : {}),
-        ...(limit ? { limit } : {}),
-      });
+      const result = await reported(
+        "Browser bookmarks",
+        async () =>
+          syncBrowserBookmarks(db, {
+            ...(provider ? { provider } : {}),
+            ...(profile ? { profile } : {}),
+            ...(limit ? { limit } : {}),
+          }),
+        (synced) =>
+          `${synced.imported + synced.updated} read · ${synced.imported} new · ${synced.updated} updated`,
+      );
       if (!isInteractive || args.includes("--json")) {
         console.log(JSON.stringify(result, null, 2));
+        return;
+      }
+      if (isInteractive && !args.includes("--json")) {
+        // The live line already carried the counts; only the failures are left,
+        // and they are the reason someone ran this.
+        const broken = result.sources.filter((source) => source.error);
+        if (broken.length === 0) return;
+        console.log(
+          broken
+            .map((source) => `  ${bad("!")} ${bold(source.provider)}  ${clip(source.error ?? "", 70)}`)
+            .join("\n"),
+        );
         return;
       }
       const failed = result.sources.filter((source) => source.error);
@@ -592,7 +667,13 @@ async function main(): Promise<void> {
       if (!Number.isFinite(concurrency) || concurrency < 1) {
         throw new Error("--concurrency must be a positive integer");
       }
-      const pages = await enrichWebPages(db, { limit, concurrency, refresh: args.includes("--refresh") });
+      const pages = await reported(
+        "Page text",
+        () => enrichWebPages(db, { limit, concurrency, refresh: args.includes("--refresh") }),
+        (result) =>
+          `${result.enriched} read · ${result.unchanged} unchanged · ${result.empty} nothing to read · ${result.failed} failed`,
+      );
+      if (isInteractive && !args.includes("--json")) return;
       console.log(
         isInteractive && !args.includes("--json")
           ? renderCountsText("Page text", [
@@ -613,7 +694,13 @@ async function main(): Promise<void> {
       if (!Number.isFinite(concurrency) || concurrency < 1) {
         throw new Error("--concurrency must be a positive integer");
       }
-      const readmes = await enrichGitHubReadmes(db, { limit, concurrency, refresh: args.includes("--refresh") });
+      const readmes = await reported(
+        "READMEs",
+        () => enrichGitHubReadmes(db, { limit, concurrency, refresh: args.includes("--refresh") }),
+        (result) =>
+          `${result.enriched} read · ${result.unchanged} unchanged · ${result.missing} missing · ${result.failed} failed`,
+      );
+      if (isInteractive && !args.includes("--json")) return;
       console.log(
         isInteractive && !args.includes("--json")
           ? renderCountsText("READMEs", [
@@ -676,7 +763,8 @@ async function main(): Promise<void> {
     if (command === "sync" && args[1] === "all") {
       // The same pass `setup` makes, for the scheduler to call without needing to
       // know which four commands a full update is made of.
-      console.log(renderStepsText("Sync", await runSetup(db)));
+      const text = await reportSetup(db, "Sync", {});
+      if (text) console.log(text);
       return;
     }
 
@@ -728,8 +816,8 @@ async function main(): Promise<void> {
       if (rawLimit && (!Number.isFinite(limit) || (limit ?? 0) < 1)) {
         throw new Error("--limit must be a positive integer");
       }
-      const steps = await runSetup(db, limit ? { limit } : {});
-      console.log(renderStepsText("Setup", steps, "one line per step"));
+      const text = await reportSetup(db, "Setup", limit ? { limit } : {});
+      if (text) console.log(text);
       return;
     }
 
