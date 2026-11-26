@@ -16,6 +16,7 @@ import { accent, ago, bad, bar, bold, clip, dim, fields, good, heading, hyperlin
 import { runSetup, type SetupStep } from "./setup.ts";
 import { createReporter } from "./progress.ts";
 import { disableSchedule, enableSchedule, scheduleLogPath, schedulePlistPath, scheduleState } from "./schedule.ts";
+import { hideUnreadable, listUnreadable, type UnreadableGroup } from "./unreadable.ts";
 
 function optionValue(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -310,6 +311,37 @@ async function reportSetup(db: AtlasDatabase, title: string, options: { limit?: 
   return "";
 }
 
+const UNREADABLE_LABELS: Record<UnreadableGroup, [string, string]> = {
+  gone: ["gone", "the page no longer exists — safe to take out"],
+  unreachable: ["unreachable", "could not connect; probably dead, worth a second look"],
+  refused: ["refused", "the site said no; it may answer another day"],
+  "too-large": ["too large", "read again since the size limit stopped refusing pages"],
+  other: ["other", "no useful reason recorded"],
+};
+
+/** `unreadable`: which pages never arrived, grouped by whose fault that is. */
+function renderUnreadableText(rows: ReturnType<typeof listUnreadable>): string {
+  const out = [heading("Unreadable pages", plural(rows.length, "page")), rule()];
+  if (rows.length === 0) {
+    out.push("", "  Every saved page has been read.");
+    return out.join("\n");
+  }
+  for (const group of Object.keys(UNREADABLE_LABELS) as UnreadableGroup[]) {
+    const members = rows.filter((row) => row.group === group);
+    if (members.length === 0) continue;
+    const [label, note] = UNREADABLE_LABELS[group];
+    out.push("");
+    out.push(`  ${bold(label)} ${dim(`(${members.length})`)}  ${dim(note)}`);
+    for (const member of members) {
+      out.push(`    ${dim(clip(member.url, Math.max(30, (process.stdout.columns ?? 100) - 6)))}`);
+    }
+  }
+  out.push("");
+  out.push(dim("  take a group out of the collection with  atlas unreadable --remove gone"));
+  out.push(dim("  that hides them everywhere and can be undone; atlas prune is what deletes"));
+  return out.join("\n");
+}
+
 /** The shape `setup` and `sync all` share: one line per step, then what to do next. */
 function renderStepsText(title: string, steps: SetupStep[], right?: string): string {
   const width = Math.max(...steps.map((step) => step.label.length));
@@ -364,6 +396,7 @@ Usage:
   bookmark-atlas get <resource-id> [--content]
   bookmark-atlas note <resource-id> <text...> [--clear]
   bookmark-atlas status [--json]
+  bookmark-atlas unreadable [--remove gone|unreachable|refused|all]
   bookmark-atlas prune [--dry-run]
   bookmark-atlas mcp
 
@@ -673,6 +706,11 @@ async function main(): Promise<void> {
         (result) =>
           `${result.enriched} read · ${result.unchanged} unchanged · ${result.empty} nothing to read · ${result.failed} failed`,
       );
+      // A failed page is worth one line, not silence: it is the only way the
+      // reader learns that something in their collection cannot be searched.
+      if (pages.failed > 0 && !args.includes("--json")) {
+        console.log(`  ${dim(`${plural(pages.failed, "page")} could not be read — see  atlas unreadable`)}`);
+      }
       if (isInteractive && !args.includes("--json")) return;
       console.log(
         isInteractive && !args.includes("--json")
@@ -818,6 +856,38 @@ async function main(): Promise<void> {
       }
       const text = await reportSetup(db, "Setup", limit ? { limit } : {});
       if (text) console.log(text);
+      return;
+    }
+
+    if (command === "unreadable") {
+      const rows = listUnreadable(db);
+      const remove = optionValue(args, "--remove");
+      if (remove === undefined) {
+        console.log(
+          isInteractive && !args.includes("--json") ? renderUnreadableText(rows) : JSON.stringify(rows, null, 2),
+        );
+        return;
+      }
+      const wanted = remove.trim().toLowerCase();
+      const known = Object.keys(UNREADABLE_LABELS) as UnreadableGroup[];
+      const groups =
+        wanted === "all" ? known : wanted.split(",").map((name) => name.trim()).filter(Boolean);
+      const unknown = groups.filter((name) => !known.includes(name as UnreadableGroup));
+      if (unknown.length > 0) {
+        throw new Error(`unreadable --remove takes ${known.join(", ")}, or all; not "${unknown.join(", ")}"`);
+      }
+      const chosen = rows.filter((row) => groups.includes(row.group));
+      const hidden = hideUnreadable(db, chosen.map((row) => row.id));
+      console.log(
+        hidden === 0
+          ? `  Nothing to take out${groups.length > 0 ? ` in ${groups.join(", ")}` : ""}.`
+          : [
+              `  ${good("✓")} Took ${plural(chosen.length, "page")} out of the collection.`,
+              "",
+              dim("  They are hidden from search, recall and the palette, and nothing has been deleted."),
+              dim("  Run  atlas prune --dry-run  to see what deleting them for real would remove."),
+            ].join("\n"),
+      );
       return;
     }
 

@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`atlas unreadable`** lists the pages whose text never arrived, grouped by whose fault that is: `gone` (404/410, safe to take out), `unreachable` (could not connect), `refused` (the site said no and may answer later), `too large`. `atlas unreadable --remove gone` takes a group out of the collection without deleting anything — the saves are marked removed, so they leave search, recall and the palette at once, and `atlas prune` is still the step that deletes.
+- **`enrich web-pages` says when a page failed** instead of finishing quietly, and points at the command that explains it.
 - **Long commands show their work.** A step that runs for a minute now spins with its name and a clock, then leaves a tick behind with the counts and how long it took — `✓ Page text — 1 read · 0 unchanged · 0 nothing to read · 0 failed  1.0s`. `setup`, `sync all`, `sync github`, `sync browsers`, `collect x` and both `enrich` commands all report this way, and the run closes with how long the whole thing took. Progress goes to stderr, so stdout stays exactly what the command was asked for, and a pipe or a log gets no spinner at all.
 - **A background sync, off unless you switch it on.** `atlas schedule on` registers a LaunchAgent that runs a full update every hour, with its output in a log you can read; `atlas schedule off` removes it and leaves nothing behind. The engine is still a database and a CLI that work with none of this — the rule was that nothing runs behind your back. It calls `atlas sync all`, the same pass `setup` makes, so the scheduler never needs to know which four commands an update is made of.
 - **`bookmark-atlas setup`**, one command for a first run: stars, browser bookmarks, READMEs and page text, in the order that makes the next step possible, with one line per step. A step that fails does not stop the rest — a missing X tool should not cost you your GitHub stars.
@@ -23,6 +25,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The bottom bar shows three hints instead of six. `?` holds the rest.
 
 ### Fixed
+
+- **A page bigger than the size limit was refused outright**, throwing away the article on every site that wraps a 40 KB body in 3 MB of scripts. The body is now read up to the limit and the text taken from that, because the text is at the top and the rest is footer and code that was never rendered.
+- **Loopback addresses are no longer imported.** A bookmark to localhost points at a server that ran once, on this machine, for a few minutes: it can never be fetched again, so it can never carry content, and its only effect is a permanent failure in every sync.
+
 
 - **X sync failed whenever the terminal did not hold Full Disk Access.** TweetXVault signs in by reading the browser's own cookie store, and macOS refuses that for a program run from a terminal — so the sync could not start, and the message blamed the browser for not being logged in. Bookmark Atlas now retries once against a copy the helper was allowed to make, and X updates with no permission granted to the terminal at all.
 - **A failed refresh in the palette said only "X failed"**, leaving the next question — why? — to be answered by running the command by hand. The notice now carries the first line the CLI wrote to stderr, which is the actual reason.

@@ -208,7 +208,7 @@ export type BrowserContribution = {
 export function distinctBookmarkPages(bookmarks: BrowserBookmark[]): Set<string> {
   const pages = new Set<string>();
   for (const bookmark of bookmarks) {
-    if (!httpOnly(bookmark.url)) continue;
+    if (!fetchable(bookmark.url)) continue;
     pages.add(canonicalBookmarkUrl(bookmark.url));
   }
   return pages;
@@ -348,6 +348,28 @@ function httpOnly(url: string): boolean {
   try {
     const { protocol } = new URL(url);
     return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A page worth keeping: a web address that is not this machine.
+ *
+ * A bookmark to localhost is a link to a server that was running once, on this
+ * computer, for a few minutes. It can never be fetched again from a background
+ * sync, so it can never carry content, and its only effect on the database is a
+ * permanent failed row. Loopback is the whole rule; a private network address is
+ * left alone because a NAS or a home server is a real place with real pages.
+ */
+function fetchable(url: string): boolean {
+  if (!httpOnly(url)) return false;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    if (host === "localhost" || host.endsWith(".localhost")) return false;
+    if (host === "[::1]" || host === "::1") return false;
+    if (/^127\./.test(host)) return false;
+    return true;
   } catch {
     return false;
   }
@@ -900,7 +922,9 @@ export function syncBrowserBookmarks(db: AtlasDatabase, options: BrowserSyncOpti
       continue;
     }
 
-    const usable = bookmarks.filter((bookmark) => httpOnly(bookmark.url));
+    // Loopback addresses are counted as skipped: they are not pages anything can
+    // ever read back, and they would only add a permanent failure to every sync.
+    const usable = bookmarks.filter((bookmark) => fetchable(bookmark.url));
     summary.skipped = bookmarks.length - usable.length;
     summary.read = usable.length;
     result.skipped += summary.skipped;

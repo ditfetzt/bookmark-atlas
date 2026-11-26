@@ -583,6 +583,46 @@ function webPageTargets(db: AtlasDatabase, limit: number): WebPageTarget[] {
   `).all(limit) as WebPageTarget[];
 }
 
+/**
+ * Read at most `maxBytes` of a response body, and say whether there was more.
+ *
+ * A page bigger than the limit used to be refused outright, which threw away the
+ * article on every site that ships a 3 MB bundle of scripts around a 40 KB body.
+ * The first megabyte of a document is where the text is; the rest is footer,
+ * tracking, and the parts of a single-page app that were never rendered anyway.
+ */
+async function readCapped(response: Response, maxBytes: number): Promise<{ body: string; truncated: boolean }> {
+  const stream = response.body;
+  if (!stream) {
+    const text = await response.text();
+    return { body: text.slice(0, maxBytes), truncated: text.length > maxBytes };
+  }
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let body = "";
+  let seen = 0;
+  let truncated = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      seen += value.byteLength;
+      if (seen > maxBytes) {
+        const room = Math.max(0, maxBytes - (seen - value.byteLength));
+        body += decoder.decode(value.subarray(0, room), { stream: true });
+        truncated = true;
+        break;
+      }
+      body += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    if (truncated) await reader.cancel().catch(() => undefined);
+  }
+  body += decoder.decode();
+  return { body, truncated };
+}
+
 type PageFetch =
   | { kind: "unchanged" }
   | { kind: "not-text"; detail: string }
@@ -624,12 +664,9 @@ async function fetchPage(
       return { kind: "not-text", detail: `content-type: ${contentType || "unknown"}` };
     }
 
-    const declaredLength = Number.parseInt(response.headers.get("content-length") ?? "0", 10);
-    if (declaredLength > maxBytes) return { kind: "failed", detail: `page exceeds ${maxBytes} byte limit` };
-    const body = await response.text();
-    if (Buffer.byteLength(body, "utf8") > maxBytes) {
-      return { kind: "failed", detail: `page exceeds ${maxBytes} byte limit` };
-    }
+    // A large page is read up to the limit rather than refused: the text is at
+    // the top, and refusing it costs the whole article.
+    const { body } = await readCapped(response, maxBytes);
 
     // Title and description first: on a thin page they are most of what there is.
     const page = extractPage(body, url);
