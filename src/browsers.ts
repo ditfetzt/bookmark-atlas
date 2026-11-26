@@ -15,7 +15,7 @@ import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { atlasDataDir, refreshResourceFts, type AtlasDatabase } from "./db.ts";
 import { helperCopy } from "./helper.ts";
-import { readConfig } from "./config.ts";
+import { isIgnored, readConfig } from "./config.ts";
 
 export type BrowserKind = "chromium" | "safari" | "firefox";
 
@@ -856,6 +856,9 @@ export function syncBrowserBookmarks(db: AtlasDatabase, options: BrowserSyncOpti
   const given = options.sources !== undefined;
   const configured: string[] | null =
     options.enabled ?? (given ? null : readConfig().browsers);
+  // Content rules, not source rules: a bookmark filed under an ignored folder is
+  // left alone whichever browser it came from.
+  const ignore = readConfig().ignore;
   // With no choice recorded, "every browser" means every browser that is
   // actually installed. A leftover profile of an uninstalled browser is not a
   // browser the user has, and importing from one is how stock bookmarks appear
@@ -978,6 +981,13 @@ export function syncBrowserBookmarks(db: AtlasDatabase, options: BrowserSyncOpti
     db.exec("BEGIN");
     try {
       for (const bookmark of limited) {
+        // Left out of `seen` on purpose: reconciliation then hides a save that
+        // was imported before the rule existed, so a rule is not only for the
+        // future.
+        if (isIgnored(ignore, bookmark.url, bookmark.folderPath)) {
+          summary.skipped += 1;
+          continue;
+        }
         const url = canonicalBookmarkUrl(bookmark.url);
         const metadata = JSON.stringify({
           browser: source.provider,

@@ -571,7 +571,9 @@ async function main(): Promise<void> {
               `Known browsers: ${known.join(", ")}`,
           );
         }
-        writeConfig({ browsers: next });
+        // Rules the reader wrote about what to ignore are not this command's
+        // to erase, so the rest of the config is carried over.
+        writeConfig({ ...readConfig(), browsers: next });
         console.log(JSON.stringify({ config: atlasConfigPath(), browsers: next ?? "all" }, null, 2));
         return;
       }
@@ -930,11 +932,15 @@ async function main(): Promise<void> {
         chunks: number;
         webPagesPending: number;
       };
+      // Only pages still on a shelf: a bookmark that was hidden or unstarred is
+      // not a failure anyone can act on, and reporting it makes the number look
+      // like it is growing on its own.
       const fetchState = db.prepare(`
-        SELECT kind, status, COUNT(*) AS count
-        FROM resource_fetch_state
-        GROUP BY kind, status
-        ORDER BY kind, status
+        SELECT f.kind, f.status, COUNT(*) AS count
+        FROM resource_fetch_state f
+        JOIN saves s ON s.resource_id = f.resource_id AND s.unsaved_at IS NULL
+        GROUP BY f.kind, f.status
+        ORDER BY f.kind, f.status
       `).all() as Array<{ kind: string; status: string; count: number }>;
       const sync = db.prepare(`
         SELECT i.provider, i.account, c.high_watermark AS highWatermark,

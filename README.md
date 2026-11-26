@@ -136,6 +136,26 @@ The picker shows what each browser is *worth*, not how many bookmarks it holds:
 
 The choice lives in `config.json` beside the database. Switching a browser off **hides its bookmarks from search and recall**, because `tab` only filters what you see while search and recall rank everything. The saves are marked removed rather than deleted, so switching the browser back on restores them — `prune` is what actually deletes. A browser that is off is also not synced.
 
+### Leaving some bookmarks alone
+
+Not every bookmark is worth fetching. Local development links, an admin page that only answers over a VPN, a folder of things kept for a project that ended — they are not pages this can read, and reporting them as failures every sync is noise.
+
+`config.json` takes rules for that:
+
+```json
+{
+  "ignore": {
+    "folders": ["SERVER"],
+    "urls": ["localhost:3017", "the-mockups.com", "mail.admin.ditfetzt.de"]
+  }
+}
+```
+
+- **`folders`** matches any part of a bookmark's folder path, so `SERVER` also covers everything filed inside it. Only the folder's own name is compared, so `serverless` is a different folder.
+- **`urls`** is matched anywhere in the address, case aside. Crude on purpose: a rule you can write without learning a pattern language.
+
+An ignored bookmark is **not imported**, and one imported before the rule existed is **hidden** on the next `sync browsers` — its save is marked removed, the same reversible step as switching a browser off, so deleting the rule and syncing again brings it back.
+
 **Only `http` and `https` are imported.** `javascript:`, `chrome://`, and `file://` entries are counted and skipped — they cannot be fetched, and they are not pages. `http` and `https` for the same host are treated as one page, because the same link saved in two browsers rarely agrees on the scheme and one side is usually a stale address that redirects.
 
 ### Indexing the pages themselves
