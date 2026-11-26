@@ -385,7 +385,7 @@ Usage:
   bookmark-atlas browsers
   bookmark-atlas browsers --enable NAME,NAME | --enable all | --enable none
   bookmark-atlas enrich github-readmes [--limit N] [--concurrency N] [--refresh]
-  bookmark-atlas enrich web-pages [--limit N] [--concurrency N] [--refresh]
+  bookmark-atlas enrich web-pages [--limit N] [--concurrency N] [--refresh] [--cookies BROWSER]
   bookmark-atlas enrich x-posts
   bookmark-atlas import x-json <file> [--account NAME] [--reconcile]
   bookmark-atlas collect x [--account NAME] [--full] [--fast] [--keep-export]
@@ -700,9 +700,22 @@ async function main(): Promise<void> {
       if (!Number.isFinite(concurrency) || concurrency < 1) {
         throw new Error("--concurrency must be a positive integer");
       }
+      const cookies = optionValue(args, "--cookies");
+      if (cookies !== undefined && !cookies.trim()) throw new Error("--cookies needs a browser name");
+      if (cookies) {
+        console.log(
+          `  ${dim(`borrowing ${cookies}'s cookies — pages that want a signed-in visitor get one`)}`,
+        );
+      }
       const pages = await reported(
         "Page text",
-        () => enrichWebPages(db, { limit, concurrency, refresh: args.includes("--refresh") }),
+        () =>
+          enrichWebPages(db, {
+            limit,
+            concurrency,
+            refresh: args.includes("--refresh"),
+            ...(cookies ? { cookiesFrom: cookies } : {}),
+          }),
         (result) =>
           `${result.enriched} read · ${result.unchanged} unchanged · ${result.empty} nothing to read · ${result.failed} failed`,
       );

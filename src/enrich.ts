@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atlasDataDir, refreshResourceFts, type AtlasDatabase } from "./db.ts";
+import { loadCookieJar, type CookieLookup } from "./cookies.ts";
 import { resolveGitHubToken } from "./github.ts";
 
 type RepositoryTarget = {
@@ -18,6 +19,14 @@ export type EnrichOptions = {
   token?: string;
   /** Per-request timeout, used by the web page fetcher. */
   timeoutMs?: number;
+  /**
+   * Borrow the session cookies of this browser when fetching pages.
+   *
+   * A 403 is usually about the visitor, not the page: sites that wall a stranger
+   * hand a logged-in browser the article. Off unless named, because it sends the
+   * session for a host to that host.
+   */
+  cookiesFrom?: string;
   /**
    * Ignore the stored ETag and fetch the body again. Needed to backfill
    * something new out of a body that was already read once — the preview
@@ -642,12 +651,15 @@ async function fetchPage(
   maxBytes: number,
   timeoutMs: number,
   refresh: boolean,
+  cookie: string | null = null,
 ): Promise<PageFetch> {
   const headers: Record<string, string> = {
     Accept: "text/html,application/xhtml+xml",
     "User-Agent": USER_AGENT,
   };
   if (etag && !refresh) headers["If-None-Match"] = etag;
+  // Only ever the cookies for this host, and only when the caller asked for them.
+  if (cookie) headers["Cookie"] = cookie;
 
   try {
     const response = await fetchImpl(url, {
@@ -721,10 +733,12 @@ async function enrichWebPage(
   maxBytes: number,
   timeoutMs: number,
   refresh: boolean,
+  jar: CookieLookup | null,
 ): Promise<"enriched" | "unchanged" | "empty" | "failed"> {
   let sourceUrl = target.url;
   let etag = target.etag;
-  let result = await fetchPage(target.url, target.etag, fetchImpl, maxBytes, timeoutMs, refresh);
+  const cookie = jar ? jar(target.url) : null;
+  let result = await fetchPage(target.url, target.etag, fetchImpl, maxBytes, timeoutMs, refresh, cookie);
   if (result.kind === "ok") etag = result.etag;
 
   if (result.kind === "failed" || result.kind === "too-thin") {
@@ -823,6 +837,9 @@ export async function enrichWebPages(
   const refresh = options.refresh === true;
   const selected = webPageTargets(db, limit);
   const fetchImpl = options.fetchImpl ?? fetch;
+  // Loaded once: the store is copied through the helper, which costs a process
+  // launch, and every page in the batch reads from the same map.
+  const jar = options.cookiesFrom ? loadCookieJar(options.cookiesFrom) : null;
   const maxBytes = 2 * 1024 * 1024;
   const outcomes: Array<"enriched" | "unchanged" | "empty" | "failed"> = [];
   let next = 0;
@@ -832,7 +849,7 @@ export async function enrichWebPages(
       const target = selected[next];
       next += 1;
       if (!target) break;
-      outcomes.push(await enrichWebPage(db, target, fetchImpl, maxBytes, timeoutMs, refresh));
+      outcomes.push(await enrichWebPage(db, target, fetchImpl, maxBytes, timeoutMs, refresh, jar));
     }
   }
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
