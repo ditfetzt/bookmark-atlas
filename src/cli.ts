@@ -15,7 +15,7 @@ import { explainFailure, explanationTitle } from "./explain.ts";
 import { accent, ago, bad, bar, bold, clip, dim, fields, good, heading, hyperlink, hyperlinksEnabled, isInteractive, linkLabel, plural, rule, warn, wrapText } from "./output.ts";
 import { runSetup, type SetupStep } from "./setup.ts";
 import { createReporter } from "./progress.ts";
-import { disableSchedule, enableSchedule, scheduleLogPath, schedulePlistPath, scheduleState } from "./schedule.ts";
+import { disableSchedule, enableSchedule, scheduleLogPath, schedulePlistPath, scheduleState, stableNodePath } from "./schedule.ts";
 import { hideUnreadable, listUnreadable, type UnreadableGroup } from "./unreadable.ts";
 import { pruneBrowsers, type BrowserPruneResult } from "./browserprune.ts";
 
@@ -870,7 +870,7 @@ async function main(): Promise<void> {
     if (command === "schedule") {
       const action = args[1] ?? "status";
       if (action === "on") {
-        const plist = enableSchedule({ node: process.execPath, cli: process.argv[1] ?? "atlas" });
+        const plist = enableSchedule({ node: stableNodePath(), cli: process.argv[1] ?? "atlas" });
         console.log(
           [
             `  ${good("✓")} ${bold("Background sync is on")} — every hour, in the background.`,

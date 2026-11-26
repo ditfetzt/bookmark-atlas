@@ -14,6 +14,7 @@
  *   ctrl+e   read the full text
  *   ctrl+n   write a note about the selected bookmark
  *   ctrl+t   filter by topic; ctrl+a hide archived; ctrl+d only the last 7 days
+ *   ctrl+u   what can't be read
  *   esc      close
  *
  * Reads the Bookmark Atlas SQLite database directly (read-only). Override the
@@ -833,6 +834,39 @@ export class BookmarkPalette implements Component, Focusable {
 		this.requestRender?.();
 	}
 
+	/**
+	 * What can't be read, without leaving the palette.
+	 *
+	 * The list lives in the CLI because that is where the grouping and the wording
+	 * already are; this only says the one line that matters.
+	 */
+	async checkUnreadable(): Promise<void> {
+		this.notice = "Checking what can't be read\u2026";
+		this.requestRender?.();
+		const result = await this.cliRunner(["unreadable", "--json"]);
+		if (!result.ok) {
+			this.notice = "Couldn't check what can't be read. Try again in a moment.";
+			this.requestRender?.();
+			return;
+		}
+		let rows: Array<{ url?: string; group?: string }>;
+		try {
+			rows = JSON.parse(result.stdout) as Array<{ url?: string; group?: string }>;
+		} catch {
+			this.notice = "That list came back unreadable, which is ironic. Try again.";
+			this.requestRender?.();
+			return;
+		}
+		if (rows.length === 0) {
+			this.notice = "Every saved page has been read.";
+		} else {
+			const first = rows[0];
+			const plural = rows.length === 1 ? "page" : "pages";
+			this.notice = `${rows.length} saved ${plural} can't be read \u2014 ${first?.group ?? "?"}: ${(first?.url ?? "").slice(0, 42)}${rows.length > 1 ? " \u2026" : ""}`;
+		}
+		this.requestRender?.();
+	}
+
 	/** Run the refresh steps in order, non-blocking, then reload the list in place. */
 	async refresh(): Promise<void> {
 		if (this.refreshing) return;
@@ -1212,6 +1246,10 @@ export class BookmarkPalette implements Component, Focusable {
 			void this.toggleRelated();
 			return;
 		}
+		if (matchesKey(data, "ctrl+u")) {
+			void this.checkUnreadable();
+			return;
+		}
 		if (matchesKey(data, "ctrl+x")) {
 			const bookmark = this.selectedBookmark();
 			if (bookmark) {
@@ -1427,6 +1465,11 @@ export class BookmarkPalette implements Component, Focusable {
 			key("ctrl+y", "copy the address"),
 			key("ctrl+o", "open it in your browser"),
 			key("ctrl+r", "fetch anything new from GitHub, X, READMEs and browsers"),
+			key("ctrl+u", "what can't be read"),
+			"",
+			theme.fg("accent", "In the terminal, when you want more"),
+			key("atlas schedule on", "keep it fresh every hour"),
+			key("atlas prune --browsers", "find dead bookmarks in your browsers"),
 			"",
 			theme.fg("accent", "What the marks mean"),
 			key("📝", "you wrote a note about it"),

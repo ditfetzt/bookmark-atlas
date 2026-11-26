@@ -57,7 +57,9 @@ export function resolveGitHubToken(): string {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const token = result.stdout.trim();
+  // `stdout` is null when the process never started at all, which is what
+  // happens under launchd: its PATH is minimal, so Homebrew's gh is not found.
+  const token = (result.stdout ?? "").trim();
   if (result.status !== 0 || !token) {
     throw new Error(
       "GitHub authentication unavailable. Set BOOKMARK_ATLAS_GITHUB_TOKEN or run gh auth login.",

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { atlasDataDir } from "./db.ts";
@@ -37,6 +37,27 @@ const esc = (value: string): string =>
  * neither would a PATH that happens to be set in a terminal. Absolute paths are
  * the only thing that works from the operating system's point of view.
  */
+/**
+ * The node binary to point the job at.
+ *
+ * `process.execPath` is the versioned Cellar path under Homebrew, and the next
+ * `brew upgrade node` deletes it: the job then fails with "no such file" at 3am
+ * and nothing says so. The symlink beside it survives upgrades, so prefer the
+ * one that resolves to the binary running now.
+ */
+export function stableNodePath(): string {
+  const candidates = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
+  const running = process.execPath;
+  for (const candidate of candidates) {
+    try {
+      if (existsSync(candidate) && realpathSync(candidate) === realpathSync(running)) return candidate;
+    } catch {
+      // A link that cannot be resolved is not the one running, so keep looking.
+    }
+  }
+  return running;
+}
+
 export function renderPlist(options: { node: string; cli: string; intervalSeconds?: number }): string {
   const interval = options.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS;
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -51,6 +72,13 @@ export function renderPlist(options: { node: string; cli: string; intervalSecond
     <string>sync</string>
     <string>all</string>
   </array>
+  <!-- launchd hands a job almost no environment, and no PATH beyond the system
+       directories: a Homebrew-installed gh would not be found, and the GitHub
+       half of the sync would fail every hour without saying why. -->
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
   <key>StartInterval</key><integer>${interval}</integer>
   <!-- Off at login: the first run should be the one the user asked for. -->
   <key>RunAtLoad</key><false/>

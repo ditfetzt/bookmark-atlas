@@ -54,10 +54,20 @@ old JSON behind `--json` for anything scripted.
 
 ## Left
 
-### Optional, for users who want it
+**Background sync exists and is off by default.** `atlas schedule on` installs a
+LaunchAgent that runs `sync all` every hour; `off` removes it, `status` says which.
+The job carries its own `PATH`, because launchd hands a job almost no environment and
+a Homebrew `gh` would otherwise be missing — which is exactly how the first scheduled
+run failed, with a TypeError instead of a sentence.
 
-The engine stays local and open. Anything that runs on its own — an hourly background
-sync, a menu-bar window — has to be something a user opts into, never a requirement.
+Whatever runs on its own stays something a user switches on: an hourly sync, a menu-bar
+window. The engine stays local and open.
 
-That is the next piece of work: a helper the user switches on, which syncs on a
-schedule so `ctrl+r` is a nudge rather than the only way to update.
+**Remaining:**
+
+- the palette reaches `sync` and `enrich`, but not `unreadable`, `schedule` or
+  `prune --browsers` — the gap between what the engine can do and what can be done
+  without a terminal;
+- Safari and Firefox are read but not written, so `prune --browsers` refuses them
+  rather than pretending;
+- the standalone app in `docs/app-plan.md`, which needs nothing from the two above.

@@ -107,6 +107,7 @@ const CTRL_S = "\x13";
 const CTRL_L = "\x0c";
 const CTRL_X = "\x18";
 const CTRL_B = "\x02";
+const CTRL_U = "\x15";
 const DOWN = "\x1b[B";
 const F1 = "\x1bOP";
 const ESCAPE = "\x1b";
@@ -642,4 +643,35 @@ test("f1 opens help and any key returns to the list", () => {
   list.handleInput(PAGE_DOWN);
   assert.equal(list.showHelp, false);
   assert.equal(list.selected, 0);
+});
+
+test("ctrl+u says what can't be read, without leaving the palette", async () => {
+  const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+  const calls: string[] = [];
+  const run = async (args: string[]): Promise<{ ok: boolean; stdout: string }> => {
+    calls.push(args.join(" "));
+    return {
+      ok: true,
+      stdout: JSON.stringify([
+        { id: 1, url: "https://example.com/gone", group: "gone" },
+        { id: 2, url: "https://example.com/refused", group: "refused" },
+      ]),
+    };
+  };
+  const list = palette(2, { cliRunner: run });
+
+  list.handleInput(CTRL_U);
+  await flush();
+
+  assert.deepEqual(calls, ["unreadable --json"]);
+  assert.match(list.notice ?? "", /2 saved pages can't be read/);
+  assert.match(list.notice ?? "", /gone: https:\/\/example\.com\/gone/);
+});
+
+test("ctrl+u says so when there is nothing to report", async () => {
+  const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+  const list = palette(1, { cliRunner: async () => ({ ok: true, stdout: "[]" }) });
+  list.handleInput(CTRL_U);
+  await flush();
+  assert.equal(list.notice, "Every saved page has been read.");
 });
