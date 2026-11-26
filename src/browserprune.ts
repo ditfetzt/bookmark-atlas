@@ -88,7 +88,7 @@ const APP_NAMES: Record<string, string> = {
   opera: "Opera",
 };
 
-export function browserIsRunning(provider: string): boolean {
+function browserIsRunning(provider: string): boolean {
   const name = APP_NAMES[provider];
   if (!name) return true;
   // Anything other than "not found" counts as running: a browser this cannot
@@ -100,24 +100,6 @@ export function readChromiumTree(file: string): ChromiumTree {
   return JSON.parse(readFileSync(file, "utf8")) as ChromiumTree;
 }
 
-export function listChromiumBookmarks(
-  tree: ChromiumTree,
-): Array<{ url: string; title: string; folder: string[] }> {
-  const out: Array<{ url: string; title: string; folder: string[] }> = [];
-  const visit = (node: ChromiumNode, folder: string[]): void => {
-    const children = Array.isArray(node.children) ? node.children : [];
-    for (const child of children) {
-      if (child.type === "url" && typeof child.url === "string") {
-        out.push({ url: child.url, title: child.name ?? child.url, folder });
-        continue;
-      }
-      // A root has no name and must not become a folder called "".
-      visit(child, child.name ? [...folder, child.name] : folder);
-    }
-  };
-  for (const root of Object.values(tree.roots ?? {})) visit(root, []);
-  return out;
-}
 
 /**
  * Take matching bookmarks out of the tree, in place.
@@ -149,14 +131,14 @@ export function removeChromiumBookmarks(
 }
 
 /** Write a tree to a path this process owns. */
-export function writeChromiumTree(file: string, tree: ChromiumTree): void {
+function writeChromiumTree(file: string, tree: ChromiumTree): void {
   const temporary = `${file}.atlas-partial`;
   writeFileSync(temporary, `${JSON.stringify(tree, null, 3)}\n`);
   renameSync(temporary, file);
 }
 
 /** Keep the copy that was read, so a bad deletion is one file copy away from undone. */
-export function backupBrowserFile(copy: string): string {
+function backupBrowserFile(copy: string): string {
   const directory = join(atlasDataDir(), "backups");
   mkdirSync(directory, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");

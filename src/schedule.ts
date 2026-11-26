@@ -101,7 +101,7 @@ export type ScheduleState = {
   logPath: string;
 };
 
-export function isScheduleEnabled(): boolean {
+function isScheduleEnabled(): boolean {
   if (!existsSync(schedulePlistPath())) return false;
   // bootstrap registers the job; a plist on disk that was never loaded is off.
   return launchctl(["print", `gui/${process.getuid?.() ?? 501}/${SCHEDULE_LABEL}`]).ok;

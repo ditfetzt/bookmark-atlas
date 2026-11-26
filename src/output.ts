@@ -133,7 +133,7 @@ export function wrapText(text: string, limit: number): string[] {
 }
 
 /** Length without colour codes, so alignment survives the paint. */
-export function visibleLength(text: string): number {
+function visibleLength(text: string): number {
   return text.replace(/\u001b\[[0-9;]*m/g, "").length;
 }
 

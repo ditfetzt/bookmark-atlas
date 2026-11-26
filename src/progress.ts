@@ -86,6 +86,6 @@ export function createReporter(): Reporter {
 }
 
 /** Everything that finished, in one sentence, for the closing line. */
-export function summarise(parts: string[]): string {
+function summarise(parts: string[]): string {
   return parts.length === 0 ? "" : `  ${parts.join(dim("  ·  "))}`;
 }

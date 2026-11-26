@@ -21,7 +21,7 @@ export type HelperResult =
   | { ok: true; bytes: number; entries: string[] }
   | { ok: false; message: string };
 
-export function helperAppPath(): string {
+function helperAppPath(): string {
   return process.env.BOOKMARK_ATLAS_HELPER ?? join(homedir(), "Applications", "BookmarkAtlasHelper.app");
 }
 
@@ -30,7 +30,7 @@ function sleep(milliseconds: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 }
 
-export function helperRun(command: "copy" | "list" | "put", args: string[]): HelperResult {
+function helperRun(command: "copy" | "list" | "put", args: string[]): HelperResult {
   const app = helperAppPath();
   if (!existsSync(app)) return { ok: false, message: "helper not installed" };
 
