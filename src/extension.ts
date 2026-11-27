@@ -1,8 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { realpathSync } from "node:fs";
 
+import { isBrowserInstalled } from "./browsers.ts";
 import { atlasDataDir } from "./db.ts";
 import { stableNodePath } from "./schedule.ts";
 
@@ -123,7 +124,14 @@ export function installExtensionHost(options: { browsersRoot?: string; dataDir?:
   const missing: string[] = [];
   for (const [relative, label] of HOST_DIRECTORIES) {
     const root = join(browsersRoot, relative);
-    if (!existsSync(root)) {
+    const manifest = join(root, "NativeMessagingHosts", `${HOST_NAME}.json`);
+    // A browser is not "present" because its support folder exists — a leftover
+    // folder from a removed browser is common, and Brave reads Chrome's folder
+    // too, so a manifest left there makes Brave launch Chrome's host and file its
+    // bookmarks under the wrong name. Only a browser that is installed gets one,
+    // and a stale one is removed.
+    if (!isBrowserInstalled(label)) {
+      rmSync(manifest, { force: true });
       missing.push(label);
       continue;
     }
@@ -133,9 +141,7 @@ export function installExtensionHost(options: { browsersRoot?: string; dataDir?:
     chmodSync(script, 0o700);
     scripts.push(script);
 
-    const directory = join(root, "NativeMessagingHosts");
-    mkdirSync(directory, { recursive: true });
-    const manifest = join(directory, `${HOST_NAME}.json`);
+    mkdirSync(dirname(manifest), { recursive: true });
     writeFileSync(manifest, hostManifest(script));
     // Chrome refuses a manifest that is readable by others.
     chmodSync(manifest, 0o644);
