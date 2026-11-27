@@ -32,7 +32,37 @@ export function openDatabase(path: string): AtlasDatabase {
   return db;
 }
 
+/**
+ * The schema version this build expects.
+ *
+ * Bump it with the change that needs it. The probe block below stays as a
+ * backstop for a database whose version row is missing — an older file, or one
+ * restored from a backup — but when the row matches there is nothing to check.
+ */
+const SCHEMA_VERSION = 1;
+
+/** The version stamped in this database, or null when it predates versioning. */
+function recordedVersion(db: AtlasDatabase): number | null {
+  try {
+    const row = db.prepare("SELECT value FROM schema_meta WHERE key = ?").get("schema_version") as
+      | { value?: string }
+      | undefined;
+    const parsed = Number(row?.value ?? Number.NaN);
+    return Number.isFinite(parsed) ? parsed : null;
+  } catch {
+    // No schema_meta table: this database was written before versioning existed,
+    // so the probes below are the only thing that can bring it forward.
+    return null;
+  }
+}
+
 function migrate(db: AtlasDatabase): void {
+  // Migrations used to run on every open, including inside read-only commands
+  // like search and status, where a full-text rebuild would take the write lock
+  // to answer a question that changes nothing.
+  const recorded = recordedVersion(db);
+  if (recorded !== null && recorded >= SCHEMA_VERSION) return;
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_meta (
       key TEXT PRIMARY KEY,
@@ -321,6 +351,10 @@ function migrate(db: AtlasDatabase): void {
   if (chunksNeedsRebuild) {
     db.exec("INSERT INTO chunks_fts (chunks_fts) VALUES ('rebuild')");
   }
+
+  db.prepare(
+    "INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  ).run("schema_version", String(SCHEMA_VERSION));
 }
 
 function rebuildMissingFtsRows(db: AtlasDatabase): void {

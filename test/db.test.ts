@@ -119,3 +119,24 @@ test("the database and its directory are readable only by their user", () => {
   assert.equal(fileMode, 0o600, `database mode ${fileMode.toString(8)}`);
   rmSync(dirname(dirname(dir)), { recursive: true, force: true });
 });
+
+test("the schema records its version, so opening a read stops migrating", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atlas-schema-"));
+  const file = join(dir, "bookmarks.db");
+  const first = openDatabase(file);
+  const row = first.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").get() as
+    | { value?: string }
+    | undefined;
+  assert.equal(row?.value, "1", "the version is stamped once the probe block has run");
+  first.close();
+
+  // Reopening must not throw and must keep the stamp: that is the fast path every
+  // command now takes.
+  const second = openDatabase(file);
+  const again = second.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").get() as
+    | { value?: string }
+    | undefined;
+  assert.equal(again?.value, "1");
+  second.close();
+  rmSync(dir, { recursive: true, force: true });
+});
