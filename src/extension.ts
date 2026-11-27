@@ -1,0 +1,114 @@
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+import { atlasDataDir } from "./db.ts";
+
+/**
+ * Installing the half of the tool that lives in the browser.
+ *
+ * The extension reads bookmarks through the browser's own API and passes them to
+ * a native host — a small program the browser starts — which writes them into
+ * the data directory. The tool on this side then reads a file it is allowed to
+ * read, and Full Disk Access stops being part of reading bookmarks at all.
+ *
+ * Two files have to line up for that: a manifest in each browser's
+ * NativeMessagingHosts directory naming the host and the one extension allowed to
+ * talk to it, and an executable that the browser can start. Both are written
+ * here; neither needs a privileged step.
+ */
+
+export const HOST_NAME = "com.bookmarkatlas.export";
+
+/**
+ * The extension's identity, derived from the public key in its manifest.
+ *
+ * Fixed on purpose: the browser only lets the extension named in the host
+ * manifest talk to the host, and an unpacked extension loaded from a different
+ * path would otherwise get a different id.
+ */
+export const EXTENSION_ID = "kjmifjbdbpbckpppbgbfpnkpaiaipgea";
+
+/** Where each Chromium-family browser keeps its native messaging hosts. */
+const HOST_DIRECTORIES: Array<[string, string]> = [
+  ["BraveSoftware/Brave-Browser", "brave"],
+  ["Google/Chrome", "chrome"],
+  ["Chromium", "chromium"],
+  ["Microsoft Edge", "edge"],
+  ["Vivaldi", "vivaldi"],
+  ["com.operasoftware.Opera", "opera"],
+];
+
+function applicationSupport(): string {
+  return join(homedir(), "Library", "Application Support");
+}
+
+/** The executable the browser starts. A shell wrapper around node and the host. */
+export function hostScript(): string {
+  const cli = process.argv[1] ?? "";
+  const dist = dirname(resolve(cli));
+  const node = process.execPath;
+  return [
+    "#!/bin/sh",
+    "# Started by the browser, not by a person. Everything it needs is absolute.",
+    `exec "${node}" "${join(dist, "nativehost.js")}"`,
+    "",
+  ].join("\n");
+}
+
+export function hostManifest(scriptPath: string): string {
+  return `${JSON.stringify(
+    {
+      name: HOST_NAME,
+      description: "Hands bookmarks from the browser to Bookmark Atlas",
+      path: scriptPath,
+      type: "stdio",
+      allowed_origins: [`chrome-extension://${EXTENSION_ID}/`],
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+export type ExtensionInstall = {
+  script: string;
+  manifests: string[];
+  extensionPath: string;
+  missing: string[];
+};
+
+/**
+ * Write the host script and one manifest per browser that is installed.
+ *
+ * Only browsers whose directory already exists are touched: adding a manifest to
+ * a browser nobody has is clutter, and a browser that is not installed cannot
+ * start the host anyway.
+ */
+export function installExtensionHost(options: { browsersRoot?: string; dataDir?: string } = {}): ExtensionInstall {
+  const browsersRoot = options.browsersRoot ?? applicationSupport();
+  const dataDir = options.dataDir ?? atlasDataDir();
+
+  const script = join(dataDir, "native-host.sh");
+  mkdirSync(dirname(script), { recursive: true, mode: 0o700 });
+  writeFileSync(script, hostScript());
+  chmodSync(script, 0o700);
+
+  const manifests: string[] = [];
+  const missing: string[] = [];
+  for (const [relative, label] of HOST_DIRECTORIES) {
+    const root = join(browsersRoot, relative);
+    if (!existsSync(root)) {
+      missing.push(label);
+      continue;
+    }
+    const directory = join(root, "NativeMessagingHosts");
+    mkdirSync(directory, { recursive: true });
+    const manifest = join(directory, `${HOST_NAME}.json`);
+    writeFileSync(manifest, hostManifest(script));
+    // Chrome refuses a manifest that is readable by others.
+    chmodSync(manifest, 0o644);
+    manifests.push(manifest);
+  }
+
+  return { script, manifests, extensionPath: join(process.cwd(), "extension"), missing };
+}

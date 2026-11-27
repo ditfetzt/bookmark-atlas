@@ -13,6 +13,7 @@ import { startXCaptureServer } from "./receiver.ts";
 import { startMcpServer } from "./mcp.ts";
 import { explainFailure, explanationTitle } from "./explain.ts";
 import {
+  accent,
   bad,
   bold,
   clip,
@@ -42,6 +43,7 @@ import {
   UNREADABLE_LABELS,
 } from "./text.ts";
 import { pruneBrowsers } from "./browserprune.ts";
+import { installExtensionHost } from "./extension.ts";
 
 function optionValue(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -155,6 +157,7 @@ Usage:
   bookmark-atlas status [--json]
   bookmark-atlas unreadable [--remove gone|unreachable|refused|all]
   bookmark-atlas prune [--dry-run] [--browsers]
+  bookmark-atlas extension install   browser add-on, so no Full Disk Access is needed
   bookmark-atlas mcp
 
 Environment:
@@ -558,6 +561,32 @@ async function main(): Promise<void> {
         | { context: string }
         | undefined;
       console.log(JSON.stringify({ id, context: row?.context ?? null }, null, 2));
+      return;
+    }
+
+    if (command === "extension" && args[1] === "install") {
+      const installed = installExtensionHost();
+      if (isInteractive && !args.includes("--json")) {
+        const lines = [
+          `  ${good("✓")} ${bold("Browser add-on is set up")}`,
+          "",
+          dim(`  host    ${installed.script}`),
+          installed.manifests.length > 0
+            ? dim(`  for     ${installed.manifests.map((path) => path.split("/").slice(-3)[0]).join(", ")}`)
+            : bad("  for     no installed browser was found"),
+          "",
+          `  ${bold("Last step, once:")} open  ${accent("brave://extensions")}  in Brave,`,
+          `  switch on ${bold("Developer mode")}, press ${bold("Load unpacked")} and choose:`,
+          "",
+          `    ${installed.extensionPath}`,
+          "",
+          dim("  From then on the extension hands your bookmarks over, and the tool"),
+          dim("  does not need Full Disk Access for them at all."),
+        ];
+        console.log(lines.join("\n"));
+      } else {
+        console.log(JSON.stringify(installed, null, 2));
+      }
       return;
     }
 

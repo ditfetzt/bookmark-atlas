@@ -17,7 +17,7 @@ import { atlasDataDir, refreshResourceFts, type AtlasDatabase } from "./db.ts";
 import { helperCopy } from "./helper.ts";
 import { isIgnored, readConfig } from "./config.ts";
 
-export type BrowserKind = "chromium" | "safari" | "firefox";
+export type BrowserKind = "chromium" | "safari" | "firefox" | "export";
 
 export type PlistValue =
   | string
@@ -465,6 +465,18 @@ function firefoxProfileNames(base: string): Map<string, string> {
 export function discoverBrowserSources(): BrowserSource[] {
   const sources: BrowserSource[] = [];
 
+  // What the browser extension sent, if it is installed. It wins for its browser:
+  // a file this process may read needs no permission at all, so a browser that
+  // has an export is not read through the helper.
+  const exported = new Set<string>();
+  const exportDirectory = join(atlasDataDir(), "browser-export");
+  for (const file of safeReaddir(exportDirectory)) {
+    if (!file.endsWith(".json")) continue;
+    const provider = file.slice(0, -5);
+    exported.add(provider);
+    sources.push({ provider, kind: "export", profile: "Extension", path: join(exportDirectory, file) });
+  }
+
   const base = chromiumBaseDir();
   const roots = base ? CHROMIUM_ROOTS[process.platform] ?? {} : {};
   for (const [provider, relative] of Object.entries(roots)) {
@@ -829,8 +841,47 @@ export function readFirefoxBookmarks(file: string): BrowserBookmark[] {
   }
 }
 
+/**
+ * What the extension wrote: the browser's own bookmark tree, complete with ids.
+ *
+ * It arrives as a list of roots, each with `children`; a folder has children and
+ * a bookmark has a `url`. Nothing here is privileged — it is a file in this app's
+ * own directory, written by a program the browser started.
+ */
+export function readBrowserExport(file: string): BrowserBookmark[] {
+  const parsed = JSON.parse(readFileSync(file, "utf8")) as {
+    receivedAt?: string;
+    tree?: Array<{ id?: string; title?: string; url?: string; children?: unknown[]; dateAdded?: number }>;
+  };
+  const out: BrowserBookmark[] = [];
+  const visit = (node: { id?: string; title?: string; url?: string; children?: unknown[]; dateAdded?: number }, folder: string[]): void => {
+    if (typeof node.url === "string") {
+      const added = Number(node.dateAdded);
+      out.push({
+        externalId: node.id ?? node.url,
+        url: node.url,
+        title: node.title ?? node.url,
+        folderPath: folder,
+        addedAt: Number.isFinite(added) && added > 0 ? new Date(added).toISOString() : null,
+        description: null,
+      });
+      return;
+    }
+    const next = node.title ? [...folder, node.title] : folder;
+    for (const child of node.children ?? []) {
+      if (child && typeof child === "object") {
+        visit(child as Parameters<typeof visit>[0], next);
+      }
+    }
+  };
+  for (const root of parsed.tree ?? []) visit(root, []);
+  return out;
+}
+
 export function readBrowserSource(source: BrowserSource): BrowserBookmark[] {
   switch (source.kind) {
+    case "export":
+      return readBrowserExport(source.path);
     case "chromium":
       // Every kind is read from a path this process is allowed to open: either the
       // browser's own file, or a copy the helper was allowed to make. Safari's

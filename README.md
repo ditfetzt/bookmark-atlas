@@ -161,6 +161,28 @@ checksum that no longer matches. Chromium may then restore an older copy or disc
 the model — over deleting a 404. Not worth it, when the browser is two keystrokes
 away and the tool can name the links.
 
+### Reading bookmarks without Full Disk Access
+
+Reading a browser's files needs a permission macOS does not like handing out. The add-on avoids the question: the browser already has permission to read its own bookmarks, so an extension can hand them over and nothing privileged happens.
+
+```bash
+bookmark-atlas extension install
+```
+
+That writes two things: an executable in this app's data folder, and a manifest in each installed Chromium browser's `NativeMessagingHosts` folder naming that executable **and the one extension allowed to talk to it**.
+
+Then, once, in the browser:
+
+1. open `brave://extensions` (or `chrome://extensions`)
+2. switch on **Developer mode**
+3. **Load unpacked** → choose the `extension/` folder inside this project
+
+From then on the extension sends your bookmarks on install, on startup, on every change, and every six hours. When an export exists for a browser, that browser is read from it and **not** through the helper — so Full Disk Access is no longer needed for those bookmarks, and deleting the extension's export file puts you back on the old path.
+
+Nothing privileged runs on this side. The host is a script the browser starts; it writes a `0600` file in this app's own data directory, with a size cap and a shape check, because the input comes from a browser.
+
+**Safari is not covered** — it has no bookmarks API, so it stays on Full Disk Access or an export.
+
 ### Leaving some bookmarks alone
 
 Not every bookmark is worth fetching. Local development links, an admin page that only answers over a VPN, a folder of things kept for a project that ended — they are not pages this can read, and reporting them as failures every sync is noise.
