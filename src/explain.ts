@@ -64,7 +64,9 @@ const EXPLANATIONS: Explanation[] = [
       "bookmarks sit behind that rule.",
     action:
       "Allow Bookmark Atlas Helper in System Settings > Privacy & Security > Full Disk Access, " +
-      "then try again.",
+      "then try again. If it is already listed and switched on, delete the entry and add the app " +
+      "again — a helper without a Developer ID signature is trusted per build, so a rebuilt one " +
+      "can keep its row and lose its permission.",
   },
   {
     matches: /CLI not found|dist\/cli\.js|src\/cli\.ts/i,

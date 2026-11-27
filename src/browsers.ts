@@ -269,7 +269,9 @@ const TRACKING_PARAMS = /^(utm_|fbclid$|gclid$|dclid$|msclkid$|mc_eid$|igshid$|r
  */
 const BLOCKED_BY_MACOS =
   "macOS is blocking access to this browser's bookmarks. Allow Bookmark Atlas Helper in " +
-  "System Settings > Privacy & Security > Full Disk Access.";
+  "System Settings > Privacy & Security > Full Disk Access — and if it is already listed and " +
+  "switched on, remove the entry and add it again: an unsigned helper is trusted per binary, " +
+  "so a rebuilt one keeps the row while losing the permission.";
 
 /**
  * Ask the helper for a copy of a file this process is not allowed to open.
