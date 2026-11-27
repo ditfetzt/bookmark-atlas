@@ -148,6 +148,8 @@ export function renderBrowsersText(data: {
     profile: string;
     installed: boolean;
     enabled: boolean;
+    /** "export" when the add-on supplied this browser, "chromium" when read from disk. */
+    kind?: string;
     error?: string;
   }>;
   contributions: Array<{ provider: string; pages: number; unique: number }>;
@@ -169,9 +171,12 @@ export function renderBrowsersText(data: {
     if (problem) problems.push({ provider, message: problem });
     // The reason goes below the table, wrapped to fit. A row is the wrong place
     // for an explanation, and cutting one off is worse than not showing it.
+    // How it is read matters to anyone who has been asked to grant a permission:
+    // through the add-on needs none, from disk needs Full Disk Access.
+    const how = sources.some((source) => source.kind === "export") ? dim("via add-on") : "";
     const detail = problem
       ? bad("could not be read")
-      : [pages, unique].filter(Boolean).join(dim("  ·  "));
+      : [pages, unique, how].filter(Boolean).join(dim("  ·  "));
     rows.push([`${on} ${provider}`, detail]);
   }
 
