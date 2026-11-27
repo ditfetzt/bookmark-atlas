@@ -49,6 +49,12 @@ function schedule(delay) {
   }, delay);
 }
 
+// Any wake of this worker is a chance to send: it runs on install, on browser
+// startup, on a bookmark change, on the alarm and on a click — and a reload of an
+// unpacked extension fires none of those reliably, which is why the top level
+// below also schedules one.
+schedule(1000);
+
 chrome.runtime.onInstalled.addListener(() => schedule(500));
 chrome.runtime.onStartup.addListener(() => schedule(500));
 chrome.bookmarks.onCreated.addListener(() => schedule(2000));
@@ -59,6 +65,15 @@ chrome.bookmarks.onMoved.addListener(() => schedule(2000));
 chrome.alarms.create(ALARM, { periodInMinutes: 360 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === ALARM) schedule(0);
+});
+
+// One click sends, and the badge says whether it landed: a silent failure is how
+// this went unnoticed for three rounds.
+chrome.action.onClicked.addListener(async () => {
+  const result = await push();
+  await chrome.action.setBadgeText({ text: result?.ok ? "OK" : "!" });
+  await chrome.action.setBadgeBackgroundColor({ color: result?.ok ? "#2e7d32" : "#c62828" });
+  if (!result?.ok) console.error("Bookmark Atlas: push failed —", result?.error);
 });
 
 // A manual push, for the popup or a bookmarklet.

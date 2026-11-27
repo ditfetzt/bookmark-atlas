@@ -3,7 +3,16 @@
   "name": "Bookmark Atlas",
   "version": "1.0.0",
   "description": "Hands your bookmarks to Bookmark Atlas through the browser, so it never needs Full Disk Access.",
-  "permissions": ["bookmarks", "nativeMessaging", "alarms"],
-  "background": { "service_worker": "background.js" },
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4QPX0E1uy7EM3qAyGNGGeDQbmix4MibZUxi5LG/wfeNRKrNB5q5OOreGCU1Mkjqs2pDYe+VZxfn3mk/0AvXoTbnkvqPhQmFV1KVHu0KDYmrJj10qtFVLUNsimG6JC1i/Eki2AITzPcEXdak7PCMdU+vbS66SRHrIf3LyGE6extOyQZ28uI9nRkiLASwJujAxd96c5Tz0fCuVh+b3CZyzO7P0e0BPZuYJ4ybrylljbYZBXD2HbXf/1BLpM78YtEwzlPx7JLApo7vVjGky/6JHgrUueQ3pi0w1CUU4FXIxXh9nyECCUqKwntnq1/QgWHC9vOlLTIP7k79MfHkGMdvYmwIDAQAB"
+  "permissions": [
+    "bookmarks",
+    "nativeMessaging",
+    "alarms"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4QPX0E1uy7EM3qAyGNGGeDQbmix4MibZUxi5LG/wfeNRKrNB5q5OOreGCU1Mkjqs2pDYe+VZxfn3mk/0AvXoTbnkvqPhQmFV1KVHu0KDYmrJj10qtFVLUNsimG6JC1i/Eki2AITzPcEXdak7PCMdU+vbS66SRHrIf3LyGE6extOyQZ28uI9nRkiLASwJujAxd96c5Tz0fCuVh+b3CZyzO7P0e0BPZuYJ4ybrylljbYZBXD2HbXf/1BLpM78YtEwzlPx7JLApo7vVjGky/6JHgrUueQ3pi0w1CUU4FXIxXh9nyECCUqKwntnq1/QgWHC9vOlLTIP7k79MfHkGMdvYmwIDAQAB",
+  "action": {
+    "default_title": "Send bookmarks to Bookmark Atlas"
+  }
 }
