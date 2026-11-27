@@ -70,7 +70,7 @@ export function hostScript(provider: string): string {
     "#!/bin/sh",
     "# Started by the browser, not by a person. Everything it needs is absolute,",
     "# and the browser it belongs to is named here rather than guessed later.",
-    `export BOOKMARK_ATLAS_PROVIDER="${provider}"`,
+    ...(provider ? [`export BOOKMARK_ATLAS_PROVIDER="${provider}"`] : []),
     `exec "${node}" "${join(dist, "nativehost.js")}"`,
     "",
   ].join("\n");
@@ -111,6 +111,12 @@ export function installExtensionHost(options: { browsersRoot?: string; dataDir?:
   const dataDir = options.dataDir ?? atlasDataDir();
 
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  // Browsers cache a host's path for the whole session, so the script the first
+  // version wrote is kept working: it carries no name, and the host works one out
+  // from the process that started it.
+  const legacy = join(dataDir, "native-host.sh");
+  writeFileSync(legacy, hostScript(""));
+  chmodSync(legacy, 0o700);
 
   const manifests: string[] = [];
   const scripts: string[] = [];

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -84,19 +85,52 @@ export function storeExport(browser: string, tree: unknown): { path: string; byt
   return { path, bytes: Buffer.byteLength(body) };
 }
 
+/** The browser's own name for itself, from the process that started this one. */
+const APP_PROVIDERS: Record<string, string> = {
+  "Brave Browser": "brave",
+  "Google Chrome": "chrome",
+  "Chromium": "chromium",
+  "Microsoft Edge": "edge",
+  "Vivaldi": "vivaldi",
+  "Opera": "opera",
+};
+
+/**
+ * Which browser launched this host, asked of the process rather than of anything
+ * the browser says about itself.
+ *
+ * It matters because Brave reports itself as Chrome to a page. A browser also
+ * caches the path of a native host for its whole session, so this is what keeps
+ * working when a manifest has been rewritten underneath it.
+ */
+export function providerFromParent(): string | null {
+  try {
+    const name = execFileSync("ps", ["-o", "comm=", "-p", String(process.ppid)], { encoding: "utf8" }).trim();
+    const executable = name.split("/").pop() ?? name;
+    return APP_PROVIDERS[executable] ?? null;
+  } catch {
+    // Without a parent to ask, the caller falls back to what the message says.
+    return null;
+  }
+}
+
+/**
+ * The browser's name, in decreasing order of trustworthiness: the script says it,
+ * the launching process says it, a page says it — and a page has been known to lie.
+ */
+function namedProvider(): string | null {
+  const fromScript = process.env.BOOKMARK_ATLAS_PROVIDER;
+  if (fromScript) return fromScript;
+  return providerFromParent();
+}
+
 /** One message in, one answer out. Exported so a test can drive it directly. */
 export function handleMessage(message: ExportMessage): { ok: boolean; bytes?: number; path?: string; error?: string } {
   try {
     if (message?.command !== "bookmarks") return { ok: false, error: "unknown command" };
     // The script the browser started names the browser, because a user agent
     // cannot be trusted to: Brave reports itself as Chrome.
-    const named = process.env.BOOKMARK_ATLAS_PROVIDER;
-    const browser =
-      typeof named === "string" && named.length > 0
-        ? named
-        : typeof message.browser === "string"
-          ? message.browser
-          : "chrome";
+    const browser = namedProvider() ?? (typeof message.browser === "string" ? message.browser : "chrome");
     const saved = storeExport(browser, message.tree);
     return { ok: true, bytes: saved.bytes, path: saved.path };
   } catch (error) {
