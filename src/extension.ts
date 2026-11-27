@@ -1,8 +1,10 @@
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { realpathSync } from "node:fs";
 
 import { atlasDataDir } from "./db.ts";
+import { stableNodePath } from "./schedule.ts";
 
 /**
  * Installing the half of the tool that lives in the browser.
@@ -46,8 +48,17 @@ function applicationSupport(): string {
 /** The executable the browser starts. A shell wrapper around node and the host. */
 export function hostScript(): string {
   const cli = process.argv[1] ?? "";
-  const dist = dirname(resolve(cli));
-  const node = process.execPath;
+  // A global install is reached through a symlink in a bin directory, and the
+  // host beside the real file is not beside the link. Resolve first.
+  let dist = dirname(resolve(cli));
+  try {
+    dist = dirname(realpathSync(resolve(cli)));
+  } catch {
+    // Not a link, or not resolvable: the plain path is the best answer available.
+  }
+  // Not process.execPath: under Homebrew that is a versioned Cellar path, and the
+  // next node upgrade would delete the binary this script names.
+  const node = stableNodePath();
   return [
     "#!/bin/sh",
     "# Started by the browser, not by a person. Everything it needs is absolute.",
