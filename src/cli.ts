@@ -261,32 +261,29 @@ function renderPruneText(result: { pruned: number }, dryRun: boolean): string {
     : `  Deleted ${plural(result.pruned, "bookmark")} that nothing saved any more.`;
 }
 
-/** What deleting from browsers would do, or did. */
+/** Which dead links sit in which browser, so they can be deleted there. */
 function renderBrowserPruneText(result: BrowserPruneResult): string {
-  const lines = [heading("Bookmarks in your browsers"), rule(), ""];
+  const lines = [heading("Dead bookmarks in your browsers"), rule(), ""];
   if (result.candidates === 0) {
-    lines.push(`  Nothing to delete — no saved page is gone or unresolvable.`);
+    lines.push("  Nothing to find — no saved page is gone or unresolvable.");
     return lines.join("\n");
   }
   for (const deletion of result.deletions) {
-    const where = `${bold(deletion.provider)} ${dim(deletion.profile)}`;
-    if (deletion.reason) {
-      lines.push(`  ${warn("!")} ${where}  ${clip(deletion.reason, 60)}`);
-      continue;
+    lines.push(
+      `  ${warn("!")} ${bold(deletion.provider)} ${dim(deletion.profile)}  ${plural(deletion.candidates.length, "dead link")}`,
+    );
+    for (const entry of deletion.candidates) {
+      const why = entry.death === "gone" ? "gone" : "no host";
+      lines.push(`      ${dim(why.padEnd(8))} ${clip(entry.title || entry.url, 50)}`);
+      lines.push(`               ${dim(clip(entry.url, 66))}`);
     }
-    if (deletion.candidates.length === 0) continue;
-    lines.push(`  ${good("✓")} ${where}  ${plural(deletion.candidates.length, "link")}`);
-    for (const entry of deletion.removed.length > 0 ? deletion.removed : deletion.candidates) {
-      const why = "death" in entry ? entry.death : "gone";
-      lines.push(`      ${dim(why === "gone" ? "gone" : "no host")}  ${clip(entry.title || entry.url, 56)}`);
-    }
-    if (deletion.backup) lines.push(`      ${dim("backup")}  ${clip(deletion.backup, 60)}`);
+    lines.push("");
   }
-  lines.push("");
   lines.push(
-    result.applied
-      ? `  Deleted ${plural(result.removed, "bookmark")} from ${plural(result.deletions.length, "browser profile")}. ${dim("Run atlas prune to forget them here too.")}`
-      : `  Would delete ${plural(result.candidates, "bookmark")}. ${dim("Nothing has been changed — run again with --yes.")}`,
+    `  Delete them in the browser — ${bold("alt+cmd+B")} opens the bookmark list in Brave.`,
+  );
+  lines.push(
+    dim("  Then atlas sync browsers, then atlas prune. Nothing here was changed: this only reads."),
   );
   return lines.join("\n");
 }
@@ -429,7 +426,7 @@ Usage:
   bookmark-atlas note <resource-id> <text...> [--clear]
   bookmark-atlas status [--json]
   bookmark-atlas unreadable [--remove gone|unreachable|refused|all]
-  bookmark-atlas prune [--dry-run]
+  bookmark-atlas prune [--dry-run] [--browsers]
   bookmark-atlas mcp
 
 Environment:
@@ -837,9 +834,9 @@ async function main(): Promise<void> {
     }
 
     if (command === "prune" && args.includes("--browsers")) {
-      // Writing to a browser is the one irreversible thing this tool can do, so
-      // reporting is the default and --yes is the deliberate step.
-      const result = await pruneBrowsers(db, { apply: args.includes("--yes") });
+      // Reporting only: the browser's file is left untouched. See
+      // src/browserprune.ts for the measurement that decided it.
+      const result = await pruneBrowsers(db);
       console.log(
         isInteractive && !args.includes("--json")
           ? renderBrowserPruneText(result)

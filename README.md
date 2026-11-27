@@ -136,25 +136,30 @@ The picker shows what each browser is *worth*, not how many bookmarks it holds:
 
 The choice lives in `config.json` beside the database. Switching a browser off **hides its bookmarks from search and recall**, because `tab` only filters what you see while search and recall rank everything. The saves are marked removed rather than deleted, so switching the browser back on restores them — `prune` is what actually deletes. A browser that is off is also not synced.
 
-### Deleting dead bookmarks from your browser
-
-`bookmark-atlas prune` forgets bookmarks on this side. To also delete them from the browser that holds them:
+### Finding dead bookmarks
 
 ```bash
-bookmark-atlas prune --browsers          # lists what would go, changes nothing
-bookmark-atlas prune --browsers --yes    # deletes them from the browser
+bookmark-atlas prune --browsers
 ```
 
-Four conditions, all of them deliberate:
+Lists the saved pages that are genuinely dead, grouped by the browser that holds
+them. **It never changes your browser** — it only reads. Deleting happens where the
+bookmark lives: `alt+cmd+B` opens Brave's bookmark list, and after you delete one
+there, `sync browsers` notices the gap and `prune` forgets it here.
 
-- **Only dead pages.** A page a server answered `404` or `410` for, or one whose host no longer resolves — and for the second case the host is resolved again at that moment, so a wifi outage cannot delete anything. A `403` never qualifies: a site being a site may answer tomorrow.
-- **The browser must be closed.** It keeps bookmarks in memory and rewrites the file, so an edit under a running browser can vanish or leave the file half-written. The command refuses and says so.
-- **A backup comes first**, into `backups/` beside the database, named with a timestamp.
-- **Reporting is the default.** Nothing is written without `--yes`.
+Only two kinds of page are called dead:
 
-On macOS a browser's profile is unreadable from a terminal, so both the read and the write go through the helper app — the same one that imports them. The helper refuses any path that is not a Chromium `Bookmarks` file inside a browser profile, so a bug here cannot overwrite anything else.
+- a server answered **404** or **410**;
+- the host **no longer resolves** — re-checked at that moment, so a wifi outage
+  cannot condemn a bookmark.
 
-**Chromium-family browsers only** (Brave, Chrome, Edge, Vivaldi, Opera). Safari and Firefox are read but not yet written; the command says so instead of pretending.
+A `403`, a `429`, a `503` never qualifies: a site being a site may answer tomorrow.
+
+**Why it does not delete for you.** Chromium's `Bookmarks` file carries a top-level
+`checksum` over its contents, and rewriting the file after removing a node leaves a
+checksum that no longer matches. Chromium may then restore an older copy or discard
+the model — over deleting a 404. Not worth it, when the browser is two keystrokes
+away and the tool can name the links.
 
 ### Leaving some bookmarks alone
 

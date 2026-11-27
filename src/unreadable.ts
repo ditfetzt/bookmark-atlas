@@ -1,4 +1,7 @@
 import type { AtlasDatabase } from "./db.ts";
+import { classify, type FailureKind } from "./failure.ts";
+
+export { classify };
 
 /**
  * Pages whose text never arrived, grouped by whose fault that is.
@@ -10,7 +13,8 @@ import type { AtlasDatabase } from "./db.ts";
  * only copy of where you wanted to go.
  */
 
-export type UnreadableGroup = "gone" | "unreachable" | "refused" | "too-large" | "other";
+/** The same vocabulary the fetchers write and the pruner reads. */
+export type UnreadableGroup = FailureKind;
 
 export type Unreadable = {
   id: number;
@@ -20,16 +24,6 @@ export type Unreadable = {
   why: string;
 };
 
-/** Which group an error message belongs to. */
-export function classify(error: string): UnreadableGroup {
-  if (/\bHTTP (404|410)\b/.test(error)) return "gone";
-  if (/\bHTTP (401|403|429|503|530)\b/.test(error)) return "refused";
-  if (/exceeds .* byte limit/i.test(error)) return "too-large";
-  if (/fetch failed|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|aborted|timeout/i.test(error)) {
-    return "unreachable";
-  }
-  return "other";
-}
 
 export function listUnreadable(db: AtlasDatabase): Unreadable[] {
   const rows = db.prepare(`

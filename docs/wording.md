@@ -68,6 +68,6 @@ window. The engine stays local and open.
 - the palette reaches `sync` and `enrich`, but not `unreadable`, `schedule` or
   `prune --browsers` — the gap between what the engine can do and what can be done
   without a terminal;
-- Safari and Firefox are read but not written, so `prune --browsers` refuses them
-  rather than pretending;
+- `prune --browsers` reports dead links and leaves the browser alone: rewriting a
+  Chromium bookmarks file leaves its top-level `checksum` stale;
 - the standalone app in `docs/app-plan.md`, which needs nothing from the two above.

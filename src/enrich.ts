@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atlasDataDir, refreshResourceFts, type AtlasDatabase } from "./db.ts";
 import { loadCookieJar, type CookieLookup } from "./cookies.ts";
+import { httpFailure } from "./failure.ts";
 import { openRenderer, type Renderer } from "./render.ts";
 import { resolveGitHubToken } from "./github.ts";
 
@@ -679,7 +680,7 @@ async function fetchPage(
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (response.status === 304) return { kind: "unchanged" };
-    if (!response.ok) return { kind: "failed", detail: `HTTP ${response.status} ${response.statusText}` };
+    if (!response.ok) return { kind: "failed", detail: httpFailure(response.status, response.statusText) };
 
     const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
     if (!contentType.includes("html") && !contentType.includes("text/plain")) {

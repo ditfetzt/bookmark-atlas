@@ -4,7 +4,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 /*
  * Bookmark Atlas Helper
@@ -20,7 +19,7 @@
  * stays in the TypeScript that already does it, because a second implementation
  * of the browser formats is how the two halves drift apart.
  *
- * argv: <report-path> <copy|list|put> <args...>
+ * argv: <report-path> <copy|list> <args...>
  * `open -W` waits for the app to exit, and gives no exit status, so the result
  * comes back through the report file instead.
  */
@@ -106,97 +105,6 @@ static void do_copy(FILE *report, const char *source, const char *destination) {
     fprintf(report, "status ok\nbytes %ld\n", total);
 }
 
-/*
- * The only verb that changes anything outside this app's own folders.
- *
- * It is fenced to one shape of path: a Chromium bookmarks file inside a browser
- * profile. A helper holding Full Disk Access must not be a general-purpose
- * writer, and pruning a bookmark is the only thing this app needs to write.
- */
-static int is_chromium_bookmarks(const char *path) {
-    static const char *roots[] = {
-        "BraveSoftware/Brave-Browser",
-        "Google/Chrome",
-        "Chromium",
-        "Microsoft Edge",
-        "Vivaldi",
-        "Opera",
-    };
-    const char *base = strrchr(path, '/');
-    if (!base || strcmp(base, "/Bookmarks") != 0) return 0;
-    if (!strstr(path, "/Library/Application Support/")) return 0;
-    for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++) {
-        if (strstr(path, roots[i])) return 1;
-    }
-    return 0;
-}
-
-static void do_put(FILE *report, const char *source, const char *destination) {
-    if (!is_data_path(source)) {
-        fprintf(report, "status error\nmessage refusing to read outside the app's own folders\n");
-        return;
-    }
-    // A fence checked against the path as typed is a fence a ".." walks through,
-    // so the destination is resolved first and checked as the system sees it.
-    char resolved[PATH_MAX];
-    if (!realpath(destination, resolved)) {
-        fail(report, destination);
-        return;
-    }
-    destination = resolved;
-    if (!is_chromium_bookmarks(destination)) {
-        fprintf(report, "status error\nmessage refusing to write %s\n", destination);
-        return;
-    }
-    char partial[PATH_MAX];
-    if (snprintf(partial, sizeof partial, "%s.atlas-partial", destination) >= (int)sizeof partial) {
-        fprintf(report, "status error\nmessage path too long\n");
-        return;
-    }
-
-    FILE *in = fopen(source, "rb");
-    if (!in) {
-        fail(report, source);
-        return;
-    }
-    FILE *out = fopen(partial, "wb");
-    if (!out) {
-        fclose(in);
-        fail(report, partial);
-        return;
-    }
-
-    char buffer[65536];
-    size_t read_bytes;
-    long total = 0;
-    int write_failed = 0;
-    while ((read_bytes = fread(buffer, 1, sizeof buffer, in)) > 0) {
-        if (fwrite(buffer, 1, read_bytes, out) != read_bytes) {
-            write_failed = 1;
-            break;
-        }
-        total += (long)read_bytes;
-    }
-    int read_failed = ferror(in);
-    fclose(in);
-    // On disk before the rename, so a crash leaves the old file intact rather
-    // than a bookmarks file that is present and empty.
-    if (fflush(out) != 0) write_failed = 1;
-    if (fsync(fileno(out)) != 0) write_failed = 1;
-    if (fclose(out) != 0) write_failed = 1;
-
-    if (write_failed || read_failed) {
-        remove(partial);
-        fprintf(report, "status error\nmessage could not write %s\n", destination);
-        return;
-    }
-    if (rename(partial, destination) != 0) {
-        remove(partial);
-        fail(report, destination);
-        return;
-    }
-    fprintf(report, "status ok\nbytes %ld\n", total);
-}
 
 static void do_list(FILE *report, const char *directory) {
     DIR *handle = opendir(directory);
@@ -232,8 +140,6 @@ int main(int argc, char **argv) {
 
     if (strcmp(command, "copy") == 0 && argc >= 5) {
         do_copy(report, argv[3], argv[4]);
-    } else if (strcmp(command, "put") == 0 && argc >= 5) {
-        do_put(report, argv[3], argv[4]);
     } else if (strcmp(command, "list") == 0 && argc >= 4) {
         do_list(report, argv[3]);
     } else {
