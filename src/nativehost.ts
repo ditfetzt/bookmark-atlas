@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { atlasDataDir } from "./db.ts";
@@ -124,13 +124,41 @@ function namedProvider(): string | null {
   return providerFromParent();
 }
 
+/**
+ * One line per launch, so "which browser do you think you are?" has an answer
+ * instead of a guess. Bounded, private, and only written when a host runs.
+ */
+function trace(resolved: string | null, chosen: string): void {
+  try {
+    const path = join(exportDirectory(), "..", "native-host.log");
+    mkdirSync(exportDirectory(), { recursive: true, mode: 0o700 });
+    if (statSync(path).size > 64 * 1024) writeFileSync(path, "");
+    const parent = (() => {
+      try {
+        return execFileSync("/bin/ps", ["-o", "comm=", "-p", String(process.ppid)], { encoding: "utf8" }).trim();
+      } catch {
+        return "?";
+      }
+    })();
+    appendFileSync(
+      path,
+      `${new Date().toISOString()} ppid=${process.ppid} parent="${parent}" env="${process.env.BOOKMARK_ATLAS_PROVIDER ?? ""}" resolved=${resolved ?? "-"} chose=${chosen}\n`,
+      { mode: 0o600 },
+    );
+  } catch {
+    // Diagnostics must never be the reason a bookmark sync fails.
+  }
+}
+
 /** One message in, one answer out. Exported so a test can drive it directly. */
 export function handleMessage(message: ExportMessage): { ok: boolean; bytes?: number; path?: string; error?: string } {
   try {
     if (message?.command !== "bookmarks") return { ok: false, error: "unknown command" };
     // The script the browser started names the browser, because a user agent
     // cannot be trusted to: Brave reports itself as Chrome.
-    const browser = namedProvider() ?? (typeof message.browser === "string" ? message.browser : "chrome");
+    const resolved = namedProvider();
+    const browser = resolved ?? (typeof message.browser === "string" ? message.browser : "chrome");
+    trace(resolved, browser);
     const saved = storeExport(browser, message.tree);
     return { ok: true, bytes: saved.bytes, path: saved.path };
   } catch (error) {
