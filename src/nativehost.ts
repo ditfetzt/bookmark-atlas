@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { atlasDataDir } from "./db.ts";
@@ -105,9 +105,14 @@ const APP_PROVIDERS: Record<string, string> = {
  */
 export function providerFromParent(): string | null {
   try {
-    const name = execFileSync("ps", ["-o", "comm=", "-p", String(process.ppid)], { encoding: "utf8" }).trim();
+    const name = execFileSync("/bin/ps", ["-o", "comm=", "-p", String(process.ppid)], { encoding: "utf8" }).trim();
     const executable = name.split("/").pop() ?? name;
-    return APP_PROVIDERS[executable] ?? null;
+    const exact = APP_PROVIDERS[executable];
+    if (exact) return exact;
+    // A browser is not always the direct parent: it may be one of its own helper
+    // processes, whose name starts with the browser's.
+    const known = Object.keys(APP_PROVIDERS).find((app) => executable.startsWith(app));
+    return known ? (APP_PROVIDERS[known] ?? null) : null;
   } catch {
     // Without a parent to ask, the caller falls back to what the message says.
     return null;
@@ -132,7 +137,10 @@ function trace(resolved: string | null, chosen: string): void {
   try {
     const path = join(exportDirectory(), "..", "native-host.log");
     mkdirSync(exportDirectory(), { recursive: true, mode: 0o700 });
-    if (statSync(path).size > 64 * 1024) writeFileSync(path, "");
+    // No file yet is the normal first case, and asking its size used to throw
+    // straight into the catch below — which is why the first three attempts left
+    // no trace at all.
+    if (existsSync(path) && statSync(path).size > 64 * 1024) writeFileSync(path, "");
     const parent = (() => {
       try {
         return execFileSync("/bin/ps", ["-o", "comm=", "-p", String(process.ppid)], { encoding: "utf8" }).trim();
