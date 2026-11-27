@@ -575,8 +575,11 @@ async function main(): Promise<void> {
             ? dim(`  for     ${installed.manifests.map((path) => path.split("/").slice(-3)[0]).join(", ")}`)
             : bad("  for     no installed browser was found"),
           "",
-          `  ${bold("Last step, once:")} open  ${accent("brave://extensions")}  in Brave,`,
-          `  switch on ${bold("Developer mode")}, press ${bold("Load unpacked")} and choose:`,
+          `  ${bold("Two steps, once:")} restart the browser — it reads these manifests`,
+          dim("  only at startup, and a stale one looks exactly like a broken host."),
+          "",
+          `  Then open  ${accent("brave://extensions")} , switch on ${bold("Developer mode")},`,
+          `  press ${bold("Load unpacked")} and choose:`,
           "",
           `    ${installed.extensionPath}`,
           "",

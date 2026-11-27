@@ -173,6 +173,7 @@ That writes two things: an executable in this app's data folder, and a manifest 
 
 Then, once, in the browser:
 
+0. **restart the browser** — native-messaging manifests are read at startup, and a stale registration looks exactly like a broken host
 1. open `brave://extensions` (or `chrome://extensions`)
 2. switch on **Developer mode**
 3. **Load unpacked** → choose the `extension/` folder inside this project
