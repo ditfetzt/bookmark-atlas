@@ -88,7 +88,15 @@ export function storeExport(browser: string, tree: unknown): { path: string; byt
 export function handleMessage(message: ExportMessage): { ok: boolean; bytes?: number; path?: string; error?: string } {
   try {
     if (message?.command !== "bookmarks") return { ok: false, error: "unknown command" };
-    const browser = typeof message.browser === "string" ? message.browser : "chrome";
+    // The script the browser started names the browser, because a user agent
+    // cannot be trusted to: Brave reports itself as Chrome.
+    const named = process.env.BOOKMARK_ATLAS_PROVIDER;
+    const browser =
+      typeof named === "string" && named.length > 0
+        ? named
+        : typeof message.browser === "string"
+          ? message.browser
+          : "chrome";
     const saved = storeExport(browser, message.tree);
     return { ok: true, bytes: saved.bytes, path: saved.path };
   } catch (error) {

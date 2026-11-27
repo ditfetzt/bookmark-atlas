@@ -45,8 +45,15 @@ function applicationSupport(): string {
   return join(homedir(), "Library", "Application Support");
 }
 
-/** The executable the browser starts. A shell wrapper around node and the host. */
-export function hostScript(): string {
+/**
+ * The executable the browser starts, one per browser.
+ *
+ * The provider is baked into the script rather than guessed from the user agent,
+ * because Brave reports itself as Chrome: an extension that sniffs the agent
+ * files Brave's bookmarks under `chrome`, and the phantom source then either goes
+ * unused or imports the same bookmarks twice.
+ */
+export function hostScript(provider: string): string {
   const cli = process.argv[1] ?? "";
   // A global install is reached through a symlink in a bin directory, and the
   // host beside the real file is not beside the link. Resolve first.
@@ -61,7 +68,9 @@ export function hostScript(): string {
   const node = stableNodePath();
   return [
     "#!/bin/sh",
-    "# Started by the browser, not by a person. Everything it needs is absolute.",
+    "# Started by the browser, not by a person. Everything it needs is absolute,",
+    "# and the browser it belongs to is named here rather than guessed later.",
+    `export BOOKMARK_ATLAS_PROVIDER="${provider}"`,
     `exec "${node}" "${join(dist, "nativehost.js")}"`,
     "",
   ].join("\n");
@@ -82,6 +91,8 @@ export function hostManifest(scriptPath: string): string {
 }
 
 export type ExtensionInstall = {
+  /** One per installed browser, each naming the browser it belongs to. */
+  scripts: string[];
   script: string;
   manifests: string[];
   extensionPath: string;
@@ -99,12 +110,10 @@ export function installExtensionHost(options: { browsersRoot?: string; dataDir?:
   const browsersRoot = options.browsersRoot ?? applicationSupport();
   const dataDir = options.dataDir ?? atlasDataDir();
 
-  const script = join(dataDir, "native-host.sh");
-  mkdirSync(dirname(script), { recursive: true, mode: 0o700 });
-  writeFileSync(script, hostScript());
-  chmodSync(script, 0o700);
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 
   const manifests: string[] = [];
+  const scripts: string[] = [];
   const missing: string[] = [];
   for (const [relative, label] of HOST_DIRECTORIES) {
     const root = join(browsersRoot, relative);
@@ -112,6 +121,12 @@ export function installExtensionHost(options: { browsersRoot?: string; dataDir?:
       missing.push(label);
       continue;
     }
+
+    const script = join(dataDir, `native-host-${label}.sh`);
+    writeFileSync(script, hostScript(label));
+    chmodSync(script, 0o700);
+    scripts.push(script);
+
     const directory = join(root, "NativeMessagingHosts");
     mkdirSync(directory, { recursive: true });
     const manifest = join(directory, `${HOST_NAME}.json`);
@@ -121,5 +136,11 @@ export function installExtensionHost(options: { browsersRoot?: string; dataDir?:
     manifests.push(manifest);
   }
 
-  return { script, manifests, extensionPath: join(process.cwd(), "extension"), missing };
+  return {
+    scripts,
+    script: scripts[0] ?? "",
+    manifests,
+    extensionPath: join(process.cwd(), "extension"),
+    missing,
+  };
 }

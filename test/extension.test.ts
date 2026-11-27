@@ -28,10 +28,13 @@ test("the host manifest names exactly one extension", () => {
 test("the executable the browser starts uses absolute paths", () => {
   // A browser starts the host with almost no environment, so a relative path or a
   // PATH lookup would work in a terminal and fail here.
-  const script = hostScript();
+  const script = hostScript("brave");
   assert.match(script, /^#!\/bin\/sh/);
   assert.match(script, /exec "\//, "node is named by absolute path");
   assert.match(script, /nativehost\.js"/, "and so is the host");
+  // Brave reports itself as Chrome, so the browser is named here rather than
+  // guessed from a user agent that lies.
+  assert.match(script, /BOOKMARK_ATLAS_PROVIDER="brave"/);
 });
 
 test("only browsers that exist get a manifest", () => {
@@ -40,6 +43,8 @@ test("only browsers that exist get a manifest", () => {
   const installed = installExtensionHost({ browsersRoot, dataDir: join(dir, "data") });
 
   assert.equal(installed.manifests.length, 1, "one manifest for the one browser present");
+  assert.equal(installed.scripts.length, 1);
+  assert.match(installed.scripts[0] ?? "", /native-host-brave\.sh$/);
   assert.ok(installed.manifests[0]?.endsWith(`Brave-Browser/NativeMessagingHosts/${HOST_NAME}.json`));
   assert.ok(installed.missing.includes("chrome"));
   assert.equal(statSync(installed.script).mode & 0o777, 0o700, "only its user may run it");

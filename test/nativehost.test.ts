@@ -63,6 +63,20 @@ test("a browser name cannot walk out of the export directory", () => {
   assert.equal(exportPath("brave"), join(dir, "browser-export", "brave.json"));
 });
 
+test("the browser is named by the script, not by what the page claims", () => {
+  // Brave says it is Chrome in its user agent; the installed script does not lie.
+  const previous = process.env.BOOKMARK_ATLAS_PROVIDER;
+  process.env.BOOKMARK_ATLAS_PROVIDER = "brave";
+  try {
+    const result = handleMessage({ command: "bookmarks", browser: "chrome", tree: TREE });
+    assert.equal(result.ok, true);
+    assert.match(result.path ?? "", /brave\.json$/);
+  } finally {
+    if (previous === undefined) delete process.env.BOOKMARK_ATLAS_PROVIDER;
+    else process.env.BOOKMARK_ATLAS_PROVIDER = previous;
+  }
+});
+
 test("a message without a bookmark tree is refused", () => {
   assert.match(handleMessage({ command: "bookmarks", tree: [] }).error ?? "", /no bookmark tree/);
   assert.match(handleMessage({ command: "nonsense" }).error ?? "", /unknown command/);
