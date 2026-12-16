@@ -65,8 +65,13 @@ function helperRun(command: "copy" | "list" | "put", args: string[]): HelperResu
 
 /** Copy one file through the helper. Returns false when it could not be read. */
 export function helperCopy(source: string, destination: string): boolean {
-  const ok = helperRun("copy", [source, destination]).ok;
-  if (ok) {
+  return helperCopyResult(source, destination).ok;
+}
+
+/** helperCopy, keeping the helper's reason when it refuses. */
+export function helperCopyResult(source: string, destination: string): HelperResult {
+  const result = helperRun("copy", [source, destination]);
+  if (result.ok) {
     // What comes out of a browser profile is a cookies store or a bookmark list;
     // neither belongs to anyone but the person it was copied for.
     try {
@@ -76,6 +81,6 @@ export function helperCopy(source: string, destination: string): boolean {
       // directory itself is 0700, so it is not reachable by others anyway.
     }
   }
-  return ok;
+  return result;
 }
 

@@ -21,14 +21,28 @@ type Explanation = {
 
 const EXPLANATIONS: Explanation[] = [
   {
-    matches: /session cookies|Missing X session cookies/i,
+    matches: /Missing X session cookies[\s\S]*no X login found/i,
+    title: "X bookmarks couldn't be updated",
+    why: "None of your browsers holds an X login that TweetXVault can use.",
+    action: "Sign in to x.com in Brave or Chrome, then try again.",
+  },
+  {
+    matches: /Missing X session cookies[\s\S]*helper could not copy/i,
     title: "X bookmarks couldn't be updated",
     why:
-      "TweetXVault signs in to X by reading the login your browser already has, and it was not " +
-      "allowed to read that file.",
+      "TweetXVault signs in to X with your browser's login, and Bookmark Atlas Helper could not " +
+      "copy that login for it.",
     action:
       "Check that Bookmark Atlas Helper is switched on in System Settings > Privacy & Security > " +
-      "Full Disk Access, then try again.",
+      "Full Disk Access, then try again. The helper's own reason is in the technical line below.",
+  },
+  {
+    matches: /session cookies|Missing X session cookies/i,
+    title: "X bookmarks couldn't be updated",
+    why: "TweetXVault signs in to X with the login your browser already has, and found none it could read.",
+    action:
+      "Make sure you are signed in to x.com in Brave or Chrome. If you are, check that Bookmark " +
+      "Atlas Helper is switched on in System Settings > Privacy & Security > Full Disk Access.",
   },
   {
     matches: /variable length vectors|embedding.*(vector|length)/i,

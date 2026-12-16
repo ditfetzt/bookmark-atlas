@@ -1,11 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { discoverBrowserSources } from "./browsers.ts";
-import type { AtlasDatabase } from "./db.ts";
-import { helperCopy } from "./helper.ts";
+import { atlasDataDir, type AtlasDatabase } from "./db.ts";
+import { helperCopyResult } from "./helper.ts";
 import { importXJsonFile, type XImportResult } from "./x.ts";
 
 /** The browsers TweetXVault knows how to take cookies from. `ego` is ours only. */
@@ -64,7 +63,8 @@ function hasXCookies(file: string): boolean {
  * cookie store and its Local State — into a directory of ours, where nothing
  * guards them, and TweetXVault is pointed at the copy.
  */
-function stageXProfile(directory: string): { browser: string; profilePath: string } | null {
+function stageXProfile(directory: string): { browser: string; profilePath: string } | { reason: string } {
+  const reasons: string[] = [];
   for (const source of discoverBrowserSources()) {
     if (source.kind !== "chromium") continue;
     if (!TWEETXVAULT_BROWSERS.has(source.provider)) continue;
@@ -72,12 +72,22 @@ function stageXProfile(directory: string): { browser: string; profilePath: strin
     const stagedRoot = join(directory, "profile", source.provider);
     const staged = join(stagedRoot, source.profile);
     mkdirSync(staged, { recursive: true });
-    if (!helperCopy(join(dirname(profileDir), "Local State"), join(stagedRoot, "Local State"))) continue;
-    if (!helperCopy(join(profileDir, "Cookies"), join(staged, "Cookies"))) continue;
-    if (!hasXCookies(join(staged, "Cookies"))) continue;
+    const copies = [
+      helperCopyResult(join(dirname(profileDir), "Local State"), join(stagedRoot, "Local State")),
+      helperCopyResult(join(profileDir, "Cookies"), join(staged, "Cookies")),
+    ];
+    const refused = copies.find((copy) => !copy.ok);
+    if (refused && !refused.ok) {
+      reasons.push(`helper could not copy ${source.provider} cookies: ${refused.message}`);
+      continue;
+    }
+    if (!hasXCookies(join(staged, "Cookies"))) {
+      reasons.push(`no X login found in ${source.provider} (${source.profile})`);
+      continue;
+    }
     return { browser: source.provider, profilePath: staged };
   }
-  return null;
+  return { reason: reasons.join("; ") || "no supported Chromium browser found" };
 }
 
 function run(executable: string, args: string[]): void {
@@ -112,7 +122,9 @@ function resolveXAccount(db: AtlasDatabase, explicit?: string): string {
 
 export function collectXBookmarks(db: AtlasDatabase, options: CollectXOptions = {}): XImportResult & { exportPath?: string } {
   const executable = process.env.BOOKMARK_ATLAS_TWEETXVAULT_BIN ?? "tweetxvault";
-  const directory = mkdtempSync(join(tmpdir(), "bookmark-atlas-x-"));
+  // Inside our own data folder: the helper refuses to copy a profile anywhere else.
+  mkdirSync(atlasDataDir(), { recursive: true });
+  const directory = mkdtempSync(join(atlasDataDir(), "x-sync-"));
   const exportPath = join(directory, "bookmarks.json");
   try {
     const syncArgs = ["sync", "bookmarks"];
@@ -129,7 +141,7 @@ export function collectXBookmarks(db: AtlasDatabase, options: CollectXOptions = 
       const message = error instanceof Error ? error.message : String(error);
       if (!/cookie|Unable to read database|Operation not permitted/i.test(message)) throw error;
       const staged = stageXProfile(directory);
-      if (!staged) throw error;
+      if ("reason" in staged) throw new Error(`${message} [${staged.reason}]`);
       run(executable, [...syncArgs, "--browser", staged.browser, "--profile-path", staged.profilePath]);
     }
     run(executable, ["export", "json", "--collection", "bookmarks", "--out", exportPath]);
